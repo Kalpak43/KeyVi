@@ -1,0 +1,118 @@
+# s2v platform: Postgres, MinIO (public-read bucket), the s2v render service and the web app (UI + MCP).
+#
+#   cp .env.example .env
+#   docker compose up -d --build          # everything
+#   docker compose up -d postgres minio minio-init s2v   # only the backends, then `npm run dev`
+#
+# The s2v service is built from the tool repo: S2V_REPO (default ../html-video).
+
+name: s2v-platform
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-s2v}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-s2v}
+      POSTGRES_DB: ${POSTGRES_DB:-s2v}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-s2v} -d ${POSTGRES_DB:-s2v}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: create the bucket and make it public-read (anonymous GET of objects, no listing).
+  minio-init:
+    image: quay.io/minio/minio:latest   # ships `mc`, so no second image to pull
+    depends_on:
+      minio:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-s2v}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$S3_BUCKET"
+        mc anonymous set download "local/$$S3_BUCKET"
+        echo "bucket $$S3_BUCKET ready (public-read)"
+
+  # The render service (docs/SERVICE-API.md), built from the tool repo.
+  s2v:
+    image: s2v-service:latest
+    build:
+      context: ${S2V_REPO:-../html-video}
+      dockerfile: Dockerfile
+      target: runtime
+    command: ["serve", "--port", "8080", "--host", "0.0.0.0"]
+    user: "${S2V_UID:-1000}:${S2V_GID:-1000}"
+    init: true
+    shm_size: 1gb
+    environment:
+      NODE_OPTIONS: --max-old-space-size=${S2V_HEAP_MB:-4096}
+    ports:
+      - "127.0.0.1:${S2V_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  web:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      s2v:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-s2v}:${POSTGRES_PASSWORD:-s2v}@postgres:5432/${POSTGRES_DB:-s2v}
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-s2v}
+      PUBLIC_BUCKET_URL: ${PUBLIC_BUCKET_URL:-http://localhost:9000/s2v}
+      S2V_BUCKET_URL: http://minio:9000/${S3_BUCKET:-s2v}
+      S2V_URL: http://s2v:8080
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+volumes:
+  pgdata:
+  miniodata:

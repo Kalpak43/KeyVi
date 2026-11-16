@@ -1,0 +1,177 @@
+import { env } from './env';
+import type { Diagnostic } from '@/db/schema';
+
+/** Client for the s2v HTTP service (docs/SERVICE-API.md). */
+
+export interface DeckFile {
+  path: string;
+  content: string;
+  encoding?: 'utf8' | 'base64';
+}
+export interface DeckOptions {
+  fps?: number;
+  size?: string;
+  hold?: number;
+  transition?: string;
+}
+export interface DeckInput {
+  entry: string;
+  files: DeckFile[];
+  options?: DeckOptions;
+}
+export interface SheetOptions {
+  count?: number;
+  columns?: number;
+  width?: number;
+}
+export interface Artifact {
+  name: string;
+  contentType: string;
+  size: number;
+  data: string; // base64
+}
+
+export interface LintResult {
+  ok: true;
+  errors: number;
+  warnings: number;
+  diagnostics: Diagnostic[];
+  report: string;
+}
+
+export type RenderOutcome =
+  | {
+      ok: true;
+      frames: number;
+      width: number;
+      height: number;
+      fps: number;
+      seconds: number;
+      renderSeconds: number;
+      versions: string;
+      verified: string;
+      diagnostics: Diagnostic[];
+      artifacts: Artifact[];
+    }
+  | {
+      ok: false;
+      stage: 'lint' | 'render' | 'verify' | 'transport';
+      message: string;
+      errors?: number;
+      warnings?: number;
+      diagnostics: Diagnostic[];
+      report?: string;
+    };
+
+export class S2vUnavailableError extends Error {}
+
+async function call<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+  let res: Response;
+  try {
+    res = await fetch(`${env.s2vUrl}${path}`, init);
+  } catch (e) {
+    throw new S2vUnavailableError(
+      `The s2v render service at ${env.s2vUrl} is not reachable (${e instanceof Error ? e.message : String(e)}).`,
+    );
+  }
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = { ok: false, error: { code: 'bad_response', message: text.slice(0, 500) } };
+  }
+  return { status: res.status, body: body as T };
+}
+
+function post(path: string, payload: unknown) {
+  return call<Record<string, unknown>>(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    // no timeout: renders of big decks take minutes (the service has none either)
+  });
+}
+
+function apiError(body: Record<string, unknown>, status: number): string {
+  const e = body.error as { code?: string; message?: string } | undefined;
+  return `s2v service error (HTTP ${status}${e?.code ? `, ${e.code}` : ''}): ${e?.message ?? JSON.stringify(body).slice(0, 300)}`;
+}
+
+export async function guide(): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${env.s2vUrl}/guide`);
+  } catch (e) {
+    throw new S2vUnavailableError(
+      `The s2v render service at ${env.s2vUrl} is not reachable (${e instanceof Error ? e.message : String(e)}).`,
+    );
+  }
+  if (!res.ok) throw new Error(`GET /guide failed: HTTP ${res.status}`);
+  return res.text();
+}
+
+export async function health(): Promise<Record<string, unknown>> {
+  const { body } = await call<Record<string, unknown>>('/health');
+  return body;
+}
+
+export async function lintDeck(input: DeckInput): Promise<LintResult> {
+  const { status, body } = await post('/lint', input);
+  if (status !== 200 || body.ok !== true) throw new Error(apiError(body, status));
+  return body as unknown as LintResult;
+}
+
+export async function renderDeck(input: DeckInput, sheet?: SheetOptions): Promise<RenderOutcome> {
+  let r;
+  try {
+    r = await post('/render', sheet ? { ...input, sheet } : input);
+  } catch (e) {
+    return {
+      ok: false,
+      stage: 'transport',
+      message: e instanceof Error ? e.message : String(e),
+      diagnostics: [],
+    };
+  }
+  const { status, body } = r;
+  if (status === 200 && body.ok === true) return body as unknown as RenderOutcome;
+  if (status === 422 && body.ok === false) {
+    const errors = (body.errors as number | undefined) ?? 0;
+    return {
+      ok: false,
+      stage: 'lint',
+      message: `The deck has ${errors} error${errors === 1 ? '' : 's'}; nothing was rendered.`,
+      errors,
+      warnings: body.warnings as number | undefined,
+      diagnostics: (body.diagnostics as Diagnostic[] | undefined) ?? [],
+      report: body.report as string | undefined,
+    };
+  }
+  if (body.ok === false && typeof body.stage === 'string') {
+    return {
+      ok: false,
+      stage: body.stage as 'render' | 'verify',
+      message: (body.message as string | undefined) ?? 'render failed',
+      diagnostics: (body.diagnostics as Diagnostic[] | undefined) ?? [],
+    };
+  }
+  return { ok: false, stage: 'transport', message: apiError(body, status), diagnostics: [] };
+}
+
+export interface FrameImage {
+  frame: number;
+  time: number;
+  png: string; // base64
+}
+
+export async function frames(opts: {
+  videoUrl: string;
+  frames?: number[];
+  times?: number[];
+  width?: number;
+}): Promise<FrameImage[]> {
+  const { status, body } = await post('/frames', opts);
+  if (status !== 200 || body.ok !== true) throw new Error(apiError(body, status));
+  return body.frames as FrameImage[];
+}
