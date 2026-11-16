@@ -34,8 +34,11 @@ Needs Docker with Compose, and the tool repo next to this one (`../html-video`, 
 
 ```
 cp .env.example .env
-docker compose up -d --build      # postgres, minio (+ bucket), s2v, web
+npm ci
+npm run docker:up                 # npm run build, then docker compose up -d --build: postgres, minio (+ bucket), s2v, web
 ```
+
+The `web` image only packages the Next.js standalone build (`.next/standalone`), so build the app on the host first; `npm run docker:up` does both. Rebuild with the same command after changing the code.
 
 - App and MCP endpoint: http://localhost:3000 and http://localhost:3000/api/mcp
 - Bucket: http://localhost:9000/s2v (console on http://localhost:9001, login `minioadmin`/`minioadmin`)

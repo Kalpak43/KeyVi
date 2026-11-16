@@ -1,26 +1,14 @@
 # syntax=docker/dockerfile:1
-# The web app (UI + MCP endpoint): Next.js standalone build.
-ARG NODE_IMAGE=node:22-bookworm-slim
-
-FROM ${NODE_IMAGE} AS deps
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
-
-FROM ${NODE_IMAGE} AS build
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
-
-FROM ${NODE_IMAGE} AS runtime
+# The web app (UI + MCP endpoint) from the Next.js standalone build.
+# Build it on the host first (`npm ci && npm run build`, or `npm run docker:up`): the image only copies
+# .next/standalone, so building it needs no network and is fast.
+FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
-COPY --from=build --chown=node:node /app/.next/standalone ./
-COPY --from=build --chown=node:node /app/.next/static ./.next/static
-COPY --from=build --chown=node:node /app/public ./public
-COPY --from=build --chown=node:node /app/drizzle ./drizzle
+COPY --chown=node:node .next/standalone ./
+COPY --chown=node:node .next/static ./.next/static
+COPY --chown=node:node public ./public
+COPY --chown=node:node drizzle ./drizzle
 USER node
 EXPOSE 3000
 # Migrations run on start (instrumentation.ts).

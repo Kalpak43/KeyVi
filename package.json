@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
-    "smoke": "tsx scripts/mcp-smoke.ts"
+    "smoke": "tsx scripts/mcp-smoke.ts",
+    "docker:up": "npm run build && docker compose up -d --build"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1169.0",

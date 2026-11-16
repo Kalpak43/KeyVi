@@ -1,6 +1,7 @@
 node_modules
-.next
 .git
 .env
 .env.local
+.next/cache
+.next/dev
 scripts/.out
