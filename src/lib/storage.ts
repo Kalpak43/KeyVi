@@ -52,3 +52,14 @@ export function internalUrl(key: string): string {
 
 export const sourceKey = (projectId: string, n: number, path: string) => `projects/${projectId}/v${n}/source/${path}`;
 export const outputKey = (projectId: string, n: number, name: string) => `projects/${projectId}/v${n}/output/${name}`;
+
+/** Like getObject, but null when the key does not exist. */
+export async function getObjectOrNull(key: string): Promise<Buffer | null> {
+  try {
+    return await getObject(key);
+  } catch (e) {
+    const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (err.name === 'NoSuchKey' || err.name === 'NotFound' || err.$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  }
+}

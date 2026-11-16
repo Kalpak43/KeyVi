@@ -124,10 +124,49 @@ async function main() {
   check(!gp.isError && /v1 rendered/.test(gpText) && gpText.includes('revenue.html') && gpText.includes('Revenue 2025'), 'get_project: version 1 and its html inline');
   check(gpText.includes('NotoSans-Bold.ttf') && /\(font\/ttf, \d+ bytes\): http/.test(gpText) && !gpText.includes('AAEAAAA'), 'get_project: fonts as links only');
 
+  // 8b. Google Fonts: named, not sent. Two slides with a morph (needs embedded fonts), twice: the second render reuses the cache.
+  const fontDeck = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="fonts/fonts.css"><style>
+    .slide { background: #0f172a; color: #fff; font-family: "Montserrat", sans-serif; }
+    h1 { position: absolute; margin: 0; white-space: nowrap; }
+  </style></head><body>
+  <main data-deck data-width="960" data-height="540" data-fps="30" data-background="#0f172a">
+    <section data-slide class="slide" data-duration="1" data-transition="morph 0.5"><h1 data-id="t" style="left:60px; top:80px; font-size:48px; font-weight:200">Thin title</h1></section>
+    <section data-slide class="slide" data-duration="1"><h1 data-id="t" style="left:200px; top:300px; font-size:96px; font-weight:800">Thin title</h1></section>
+  </main></body></html>`;
+  const fontArgs = {
+    project_id: projectId,
+    entry: 'fonts-deck.html',
+    files: [{ path: 'fonts-deck.html', content: fontDeck, encoding: 'utf8' }],
+    fonts: [{ family: 'Montserrat', weights: [200, 800] }],
+  };
+  const cacheUrl = (w: number) => `${process.env.PUBLIC_BUCKET_URL ?? 'http://localhost:9000/s2v'}/fonts/google/montserrat/${w}.ttf`;
+  const lintF = await callTool({ name: 'lint_deck', arguments: fontArgs }, undefined, { timeout: 5 * 60_000 });
+  check(!lintF.isError && /^0 errors/.test(textOf(lintF)), 'lint_deck with fonts: 0 errors', textOf(lintF).split('\n')[0]);
+  const rf1 = await callTool({ name: 'render', arguments: { ...fontArgs, note: 'google fonts' } }, undefined, { timeout: 15 * 60_000 });
+  check(!rf1.isError && /verified: \d+ frames/.test(textOf(rf1)), 'render with fonts: verified', rf1.isError ? textOf(rf1) : '');
+  const stamp = async (w: number) => {
+    const r = await fetch(cacheUrl(w));
+    const size = (await r.arrayBuffer()).byteLength;
+    return { status: r.status, size, modified: r.headers.get('last-modified') ?? '' };
+  };
+  const c1 = await Promise.all([200, 800].map(stamp));
+  check(c1.every((h) => h.status === 200 && h.size > 10_000 && h.modified), 'fonts cached in the bucket', c1.map((h) => h.size).join(', '));
+  await new Promise((r) => setTimeout(r, 1500)); // Last-Modified has one-second resolution
+  const rf2 = await callTool({ name: 'render', arguments: { ...fontArgs, note: 'cache reuse' } }, undefined, { timeout: 15 * 60_000 });
+  check(!rf2.isError && /verified: \d+ frames/.test(textOf(rf2)), 'second render with fonts: verified');
+  const c2 = await Promise.all([200, 800].map(stamp));
+  check(c2.every((h, i) => h.modified === c1[i].modified && h.size === c1[i].size), 'second render reused the cached fonts (objects untouched)');
+  const gpf = textOf(await callTool({ name: 'get_project', arguments: { project_id: projectId } }));
+  check(gpf.includes('fonts/Montserrat-200.ttf') && gpf.includes('fonts/Montserrat-800.ttf') && gpf.includes('fonts/fonts.css'), 'get_project lists the font files and fonts.css');
+  const bad = await callTool({ name: 'render', arguments: { ...fontArgs, fonts: [{ family: 'Montserrat', weights: [200, 99] }] } });
+  check(!!bad.isError && /Montserrat/.test(textOf(bad)) && /99/.test(textOf(bad)) && /Nothing was rendered/.test(textOf(bad)), 'unknown weight: clear tool error', textOf(bad).slice(0, 120));
+  const bad2 = await callTool({ name: 'render', arguments: { ...fontArgs, fonts: [{ family: 'Nopefont Zzz' }] } });
+  check(!!bad2.isError && /Nopefont Zzz/.test(textOf(bad2)), 'unknown family: clear tool error', textOf(bad2).slice(0, 120));
+
   // 9. the UI
   const page = await fetch(`${APP_URL}/projects/${projectId}`);
   const html = await page.text();
-  check(page.status === 200 && html.includes('v1'), 'UI project page: 200 with v1');
+  check(page.status === 200 && /v3/.test(html), 'UI project page: 200, shows the latest version (v3)');
   const home = await (await fetch(APP_URL)).text();
   check(home.includes(projectId), 'UI home lists the project');
 

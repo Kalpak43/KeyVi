@@ -26,6 +26,7 @@ Bucket keys:
 ```
 projects/<projectId>/v<n>/source/<path>                          the files exactly as the model sent them
 projects/<projectId>/v<n>/output/{video.mp4,sheet.png,plan.json,measurements.json}
+fonts/google/<family-slug>/<weight>[i].ttf                       Google Fonts cache (shared by all projects)
 ```
 
 ## Run it
@@ -56,7 +57,7 @@ npm run dev                        # http://localhost:3000, migrations run on st
 
 ### Smoke test
 
-`npm run smoke` is an MCP client (`scripts/mcp-smoke.ts`) that does what Claude does: lists tools, `get_guide`, `create_project`, `render` of `examples/revenue.html` with its fonts from the tool repo, `get_frames`, `get_project`, then downloads every returned link and fetches the UI pages. Set `MCP_URL`, `PUBLIC_APP_URL`, `S2V_REPO` if they differ.
+`npm run smoke` is an MCP client (`scripts/mcp-smoke.ts`) that does what Claude does: lists tools, `get_guide`, `create_project`, `render` of `examples/revenue.html` with its fonts from the tool repo, `get_frames`, `get_project`, a two-slide morph deck that names Montserrat in `fonts` (rendered twice: the second must reuse the cached fonts; unknown family and weight must give tool errors), then downloads every returned link and fetches the UI pages. Set `MCP_URL`, `PUBLIC_APP_URL`, `S2V_REPO` if they differ.
 
 ## Connect Claude
 
@@ -78,11 +79,28 @@ A render takes from seconds to minutes. If your client times out, raise its tool
 | `create_project(title)` | New project; returns its id and page URL |
 | `list_projects()` | Projects with version count and latest status |
 | `get_project(project_id, version?)` | Versions and the files of one version (default latest): text sources inline, binary assets as links |
-| `lint_deck(project_id, entry, files, options?)` | Diagnostics from the service; nothing stored |
-| `render(project_id, entry, files, note?, options?)` | Stores sources as version n, renders, stores outputs; returns the verify line, warnings, links (video, sheet, plan, measurements, project page) and the contact sheet as image content. A lint or render failure is stored as a `failed` version and returned with its diagnostics |
+| `lint_deck(project_id, entry, files, fonts?, options?)` | Diagnostics from the service; nothing stored |
+| `render(project_id, entry, files, fonts?, note?, options?)` | Stores sources as version n, renders, stores outputs; returns the verify line, warnings, links (video, sheet, plan, measurements, project page) and the contact sheet as image content. A lint or render failure is stored as a `failed` version and returned with its diagnostics |
 | `get_frames(project_id, version?, frames?, times?, width?)` | PNG frames (image content) of a rendered version, up to 32 |
 
 `files` is `[{ path, content, encoding: 'utf8' | 'base64' }]`; paths are relative, forward slashes, no `..`.
+
+### Google Fonts (`fonts`)
+
+Font files are large, so the model does not send them. `render` and `lint_deck` take an optional
+
+```json
+"fonts": [{ "family": "Montserrat", "weights": [200, 800], "italic": false }]
+```
+
+(`weights` default `[400, 700]`; `italic: true` adds the italic face of every weight; at most 8 families and 24 files). Before calling the s2v service the platform (`src/lib/fonts.ts`) adds to the deck:
+
+- `fonts/<FamilySlug>-<weight>[i].ttf` (`Open Sans` becomes `OpenSans`), and
+- a generated `fonts/fonts.css` with one `@font-face` per file: `font-family: "<Family>"`, weight, style, `src: url("Montserrat-800.ttf")` (relative to the CSS file).
+
+The deck links it (`<link rel="stylesheet" href="fonts/fonts.css">`, `../fonts/fonts.css` from `subdecks/`) and uses `font-family: "Montserrat", sans-serif`; s2v inlines local stylesheets. A file the model sends at the same path wins (its font is not fetched, its `fonts.css` replaces the generated one). An unknown family or weight is a tool error naming it, and nothing is rendered or stored.
+
+Downloads go to `https://fonts.googleapis.com/css2?family=…` (a plain request returns TTF URLs) and then `fonts.gstatic.com`. Each TTF is cached in the bucket under `fonts/google/<family-slug>/<weight>[i].ttf`; later renders read the cache and need no network. The font files are stored with the version like any other file (`files` rows, kind `asset`, copied under `projects/<id>/v<n>/source/fonts/`), so the Assets tab shows them.
 
 ## Data model
 

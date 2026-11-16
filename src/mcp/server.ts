@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Diagnostic, Version } from '@/db/schema';
 import { pathProblem } from '@/lib/files';
+import { addGoogleFonts, FontError, fontsSchema, type FontSpec } from '@/lib/fonts';
 import {
   artifactOf,
   createProject,
@@ -25,8 +26,8 @@ const INSTRUCTIONS = `This server turns HTML slide decks into MP4 videos with th
 Workflow for a chat:
 1. Call get_guide once and read it: it explains what s2v can do and how to write a deck.
 2. Call create_project ONCE at the start of the chat (this server cannot see your chat) and remember the project_id; pass it in every later call.
-3. Write the deck: one HTML file plus any sub-decks, stylesheets, fonts and images. Use lint_deck while drafting, then render.
-4. Every render sends the WHOLE deck again (all files, including fonts and images) and becomes a new version; nothing is overwritten.
+3. Write the deck: one HTML file plus any sub-decks, stylesheets and small assets (SVG logos, images). Do NOT send font files: name Google Fonts in the \`fonts\` input of lint_deck/render and link fonts/fonts.css. Use lint_deck while drafting, then render.
+4. Every render sends the WHOLE deck again (all files except the Google Fonts, which the server adds) and becomes a new version; nothing is overwritten.
 5. render returns links (video, contact sheet, plan, project page) and the contact sheet image. Look at the sheet, show the user the links, and iterate. Use get_frames to inspect single frames.
 6. In a new chat about an existing video, call list_projects and get_project to pick up the latest sources.`;
 
@@ -35,7 +36,9 @@ const PLATFORM_NOTE = `# s2v platform: how to use it from chat
 This is the platform around the s2v tool. The guide below describes the tool itself. How you use it here:
 
 - **One project per chat.** Call \`create_project\` once at the start of the chat and pass the returned \`project_id\` to every later call. You cannot see the chat, so keep the id yourself. To continue earlier work in a new chat, use \`list_projects\` and \`get_project\` (it returns the latest sources).
-- **Send the whole deck every time.** The render service is stateless. \`render\` and \`lint_deck\` take every file of the deck (the entry HTML, sub-decks, stylesheets, fonts, images) on each call. Text files go as \`encoding: "utf8"\`, binary files (fonts, images) as \`"base64"\`. Paths are relative with forward slashes and are the paths the deck refers to (e.g. \`fonts/Inter-Bold.otf\`).
+- **Send the whole deck every time.** The render service is stateless. \`render\` and \`lint_deck\` take every file of the deck (the entry HTML, sub-decks, stylesheets, images) on each call. Text files go as \`encoding: "utf8"\`, binary files as \`"base64"\`. Paths are relative with forward slashes and are the paths the deck refers to. Small assets such as SVG logos can be sent as files.
+- **Fonts: never send font files, name Google Fonts.** Pass \`fonts: [{ "family": "Montserrat", "weights": [200, 800] }]\` (weights default to 400 and 700; \`italic: true\` adds italics) to \`render\` and \`lint_deck\`. The server downloads and caches the TTFs and adds \`fonts/<Family>-<weight>.ttf\` and a generated \`fonts/fonts.css\` (one \`@font-face\` each) to the deck. In the deck link it: \`<link rel="stylesheet" href="fonts/fonts.css">\` (\`../fonts/fonts.css\` in sub-decks under \`subdecks/\`) and use \`font-family: "Montserrat", sans-serif\`. A file you send at the same path wins. An unknown family or weight is an error and nothing is rendered. Morph slides need embedded fonts, so always do this for text.
+- **Always render through these tools.** Never run s2v or ffmpeg locally; \`lint_deck\` and \`render\` here are the way to check and produce the video.
 - **Every render is a new version.** Sources, assets, plan, lint report, video and contact sheet are stored per version. A failed render is stored too, with its diagnostics.
 - **Use the links.** Tool results contain bucket links to the video, the contact sheet and the plan, and a link to the project page in the web UI. Give the user the video link and the project page link, and describe what they will see.
 - **Look at the result.** \`render\` returns the contact sheet as an image. Check it before claiming the video is good, and use \`get_frames\` for single frames when something looks off.
@@ -60,12 +63,12 @@ function formatDiagnostics(ds: Diagnostic[]): string {
 const fileSchema = z.object({
   path: z
     .string()
-    .describe('Relative path with forward slashes, no "..", exactly as the deck refers to it, e.g. "deck.html", "subdecks/pulse.html", "fonts/Inter-Bold.otf".'),
+    .describe('Relative path with forward slashes, no "..", exactly as the deck refers to it, e.g. "deck.html", "subdecks/pulse.html", "logo.svg".'),
   content: z.string().describe('File content: text as is, or base64 for binary files.'),
   encoding: z
     .enum(['utf8', 'base64'])
     .default('utf8')
-    .describe('"utf8" for text (HTML, CSS, JSON), "base64" for binary files (fonts, images).'),
+    .describe('"utf8" for text (HTML, CSS, SVG, JSON), "base64" for binary files (images). Do not send fonts: use the fonts input.'),
 });
 
 const optionsSchema = z
@@ -95,6 +98,20 @@ function checkDeck(entry: string, files: FileInput[]): string | null {
   }
   if (!seen.has(entry)) return `entry "${entry}" is not among the files you sent (${[...seen].slice(0, 8).join(', ')}).`;
   return null;
+}
+
+/** Add the Google Fonts the model asked for; the model's own files win. A bad family or weight is a tool error. */
+async function withGoogleFonts(
+  files: FileInput[],
+  fonts: FontSpec[] | undefined,
+): Promise<{ files: FileInput[] } | { error: string }> {
+  try {
+    const r = await addGoogleFonts(files, fonts);
+    return { files: r.files as FileInput[] };
+  } catch (e) {
+    if (e instanceof FontError) return { error: `fonts: ${e.message} Nothing was rendered.` };
+    throw e;
+  }
 }
 
 async function unknownProject(id: string): Promise<CallToolResult | null> {
@@ -197,7 +214,7 @@ export function createMcpServer(): McpServer {
     {
       title: 'Get a project',
       description:
-        'Show a project: its versions (status, note, links) and the files of one version (default: the latest). Text sources (the deck HTML, sub-decks, CSS) come back inline so you can continue editing them in a new chat; binary assets (fonts, images) come back as links only. To re-render after editing, send ALL files again with render, including the assets (download them from the links if you need their bytes).',
+        'Show a project: its versions (status, note, links) and the files of one version (default: the latest). Text sources (the deck HTML, sub-decks, CSS) come back inline so you can continue editing them in a new chat; binary assets (fonts, images) come back as links only. To re-render after editing, send ALL files again with render, including the images (download them from the links if you need their bytes). Do not resend fonts/*: pass the same families in `fonts` again.',
       inputSchema: {
         project_id: z.string().describe('Id from create_project or list_projects.'),
         version: z.number().int().positive().optional().describe('Version number whose files to show. Default: the latest.'),
@@ -255,18 +272,22 @@ export function createMcpServer(): McpServer {
     {
       title: 'Lint a deck',
       description:
-        'Check a deck without rendering or storing anything (fast, a few seconds). Returns the diagnostics: errors stop a render, warnings are worth fixing. Send ALL files of the deck (entry HTML, sub-decks, stylesheets, fonts, images). Use it while drafting; call render when it is clean.',
+        'Check a deck without rendering or storing anything (fast, a few seconds). Returns the diagnostics: errors stop a render, warnings are worth fixing. Send ALL files of the deck (entry HTML, sub-decks, stylesheets, small assets) but NOT font files: name Google Fonts in `fonts` and link fonts/fonts.css, exactly as for render. Use it while drafting; call render when it is clean.',
       inputSchema: {
         project_id: z.string().describe('Id from create_project (checked, but nothing is stored).'),
         entry: z.string().describe('Path of the main deck among files, e.g. "deck.html".'),
-        files: z.array(fileSchema).describe('Every file of the deck.'),
+        files: z.array(fileSchema).describe('Every file of the deck except Google Fonts (those come from `fonts`).'),
+        fonts: fontsSchema,
         options: optionsSchema,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ project_id, entry, files, options }) => {
+    async ({ project_id, entry, files: sent, fonts, options }) => {
       const unknown = await unknownProject(project_id);
       if (unknown) return unknown;
+      const withFonts = await withGoogleFonts(sent, fonts);
+      if ('error' in withFonts) return fail(withFonts.error);
+      const files = withFonts.files;
       const bad = checkDeck(entry, files);
       if (bad) return fail(bad);
       try {
@@ -294,18 +315,22 @@ export function createMcpServer(): McpServer {
     {
       title: 'Render a deck',
       description:
-        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets, fonts and images. Takes from seconds to several minutes. Returns the version number, the verify line, warnings, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
+        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. Always render through this tool, never with local commands. Takes from seconds to several minutes. Returns the version number, the verify line, warnings, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
       inputSchema: {
         project_id: z.string().describe('Id from create_project; the same for the whole chat.'),
         entry: z.string().describe('Path of the main deck among files, e.g. "deck.html".'),
-        files: z.array(fileSchema).describe('Every file of the deck, text as utf8, fonts and images as base64.'),
+        files: z.array(fileSchema).describe('Every file of the deck except Google Fonts (those come from `fonts`): text as utf8, images as base64.'),
+        fonts: fontsSchema,
         note: z.string().max(500).optional().describe('One line saying what changed in this version, e.g. "slower morph, bigger title".'),
         options: optionsSchema,
       },
     },
-    async ({ project_id, entry, files, note, options }) => {
+    async ({ project_id, entry, files: sent, fonts, note, options }) => {
       const unknown = await unknownProject(project_id);
       if (unknown) return unknown;
+      const withFonts = await withGoogleFonts(sent, fonts);
+      if ('error' in withFonts) return fail(withFonts.error);
+      const files = withFonts.files;
       const bad = checkDeck(entry, files);
       if (bad) return fail(bad);
       const r = await renderAndStore({ projectId: project_id, entry, files, note, options });
