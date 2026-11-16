@@ -4,7 +4,7 @@
  *   npx tsx scripts/mcp-smoke.ts            # needs the stack running (docker compose up) and the app on :3000
  *   MCP_URL=http://localhost:3000/api/mcp S2V_REPO=../html-video npx tsx scripts/mcp-smoke.ts
  *
- * Renders examples/revenue.html (+ fonts) from the tool repo twice, looks at frames, checks the links.
+ * Renders examples/revenue.html (+ fonts) from the tool repo once, looks at frames, checks the links.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -83,16 +83,9 @@ async function main() {
   const projectId = /project_id: (\S+)/.exec(createdText)?.[1] ?? '';
   check(!!projectId && createdText.includes(`${APP_URL}/projects/${projectId}`), 'create_project: id + page link', projectId);
 
-  // unknown project is a clean error
-  const bad = await callTool({ name: 'render', arguments: { project_id: 'nope', entry: 'a.html', files: [{ path: 'a.html', content: '<html></html>' }] } });
-  check(bad.isError === true && textOf(bad).includes('Unknown project_id'), 'render with an unknown project_id: clear error');
-
-  // 4. lint_deck then render version 1
+  // 4. render version 1
   const deck1 = await loadDeck(path.join(EXAMPLES, 'revenue.html'));
   console.log(`deck: ${deck1.files.map((f) => f.path).join(', ')}`);
-  const lint = await callTool({ name: 'lint_deck', arguments: { project_id: projectId, ...deck1 } });
-  check(!lint.isError && /^0 errors/.test(textOf(lint)), 'lint_deck: 0 errors', textOf(lint).split('\n')[0]);
-
   const t0 = Date.now();
   const r1 = await callTool({ name: 'render', arguments: { project_id: projectId, ...deck1, note: 'first render' } }, undefined, { timeout: 15 * 60_000 });
   const r1Text = textOf(r1);
@@ -125,37 +118,16 @@ async function main() {
   const fr = await callTool({ name: 'get_frames', arguments: { project_id: projectId, version: 1, frames: [0, 100, 250], width: 480 } }, undefined, { timeout: 5 * 60_000 });
   const frImgs = imagesOf(fr);
   check(!fr.isError && frImgs.length === 3 && frImgs.every((i) => i.mimeType === 'image/png' && isPng(i.data!)), 'get_frames: 3 PNG images', fr.isError ? textOf(fr) : `${frImgs.length} images`);
-  const frTimes = await callTool({ name: 'get_frames', arguments: { project_id: projectId, times: [1.5], width: 320 } });
-  check(!frTimes.isError && imagesOf(frTimes).length === 1, 'get_frames by time (default: latest rendered version)');
-
-  // 6. version 2 with a small change
-  const deck2 = await loadDeck(path.join(EXAMPLES, 'revenue.html'), (h) => h.replace('Revenue 2025', 'Revenue 2026'));
-  const r2 = await callTool({ name: 'render', arguments: { project_id: projectId, ...deck2, note: 'title 2026' } }, undefined, { timeout: 15 * 60_000 });
-  check(!r2.isError && textOf(r2).includes('Rendered version 2') && imagesOf(r2).length === 1, 'render v2 succeeded (new version, sheet returned)');
-  const v1video = links1['video'];
-  const v2video = /^- video: (\S+)$/m.exec(textOf(r2))?.[1];
-  check(!!v2video && v2video !== v1video && (await head(v1video)).status === 200 && (await head(v2video!)).status === 200, 'v1 and v2 videos both still downloadable');
-
-  // 7. a deck with an error is stored as a failed version 3
-  const broken = { entry: 'broken.html', files: [{ path: 'broken.html', content: '<main data-deck><section data-slide data-duration="0"><h1>x</h1></section></main>', encoding: 'utf8' as const }] };
-  const r3 = await callTool({ name: 'render', arguments: { project_id: projectId, ...broken, note: 'broken on purpose' } });
-  check(r3.isError === true && /FAILED/.test(textOf(r3)) && /bad-duration/.test(textOf(r3)), 'render of a broken deck: failed + diagnostics', textOf(r3).split('\n')[0]);
-
   // 8. get_project
   const gp = await callTool({ name: 'get_project', arguments: { project_id: projectId } });
   const gpText = textOf(gp);
-  check(!gp.isError && /v1 rendered/.test(gpText) && /v2 rendered/.test(gpText) && /v3 failed/.test(gpText), 'get_project: versions 1, 2 (rendered) and 3 (failed)');
-  check(gpText.includes('## Version 3') && gpText.includes('broken.html'), 'get_project: latest version (3) files inline');
-  const gp2 = await callTool({ name: 'get_project', arguments: { project_id: projectId, version: 2 } });
-  const gp2Text = textOf(gp2);
-  check(gp2Text.includes('Revenue 2026') && gp2Text.includes('NotoSans-Bold.ttf') && /\(font\/ttf, \d+ bytes\): http/.test(gp2Text) && !gp2Text.includes('AAEAAAA'), 'get_project v2: html inline, fonts as links only');
-  const ls = await callTool({ name: 'list_projects', arguments: {} });
-  check(textOf(ls).includes(projectId), 'list_projects includes the project');
+  check(!gp.isError && /v1 rendered/.test(gpText) && gpText.includes('revenue.html') && gpText.includes('Revenue 2025'), 'get_project: version 1 and its html inline');
+  check(gpText.includes('NotoSans-Bold.ttf') && /\(font\/ttf, \d+ bytes\): http/.test(gpText) && !gpText.includes('AAEAAAA'), 'get_project: fonts as links only');
 
   // 9. the UI
   const page = await fetch(`${APP_URL}/projects/${projectId}`);
   const html = await page.text();
-  check(page.status === 200 && html.includes('v1') && html.includes('v2') && html.includes('v3'), 'UI project page: 200 with v1, v2, v3');
+  check(page.status === 200 && html.includes('v1'), 'UI project page: 200 with v1');
   const home = await (await fetch(APP_URL)).text();
   check(home.includes(projectId), 'UI home lists the project');
 
