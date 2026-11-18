@@ -8,8 +8,8 @@ import { newProjectId } from './ids';
 export const projectUrl = (id: string) => `${env.publicAppUrl}/projects/${id}`;
 export const versionUrl = (id: string, n: number) => `${env.publicAppUrl}/projects/${id}?v=${n}`;
 
-export async function createProject(title: string): Promise<Project> {
-  const [row] = await db().insert(projects).values({ id: newProjectId(), title }).returning();
+export async function createProject(title: string, origin: 'mcp' | 'studio' = 'mcp'): Promise<Project> {
+  const [row] = await db().insert(projects).values({ id: newProjectId(), title, origin }).returning();
   return row;
 }
 
@@ -20,6 +20,10 @@ export async function getProject(id: string): Promise<Project | undefined> {
 
 export async function setChatUrl(id: string, chatUrl: string | null): Promise<void> {
   await db().update(projects).set({ chatUrl, updatedAt: new Date() }).where(eq(projects.id, id));
+}
+
+export async function setTitle(id: string, title: string): Promise<void> {
+  await db().update(projects).set({ title, updatedAt: new Date() }).where(eq(projects.id, id));
 }
 
 export async function touchProject(id: string): Promise<void> {

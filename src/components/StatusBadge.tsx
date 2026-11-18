@@ -1,13 +1,23 @@
+import { CheckCircle2Icon, Loader2Icon, XCircleIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
+
 const STYLES: Record<string, string> = {
-  rendered: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
-  failed: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
-  rendering: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+  rendered: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  failed: 'bg-destructive/10 text-destructive',
+  rendering: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
 };
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, className }: { status: string; className?: string }) {
+  const Icon = status === 'rendered' ? CheckCircle2Icon : status === 'failed' ? XCircleIcon : status === 'rendering' ? Loader2Icon : null;
   return (
-    <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[status] ?? 'bg-line text-muted'}`}>
+    <Badge variant="secondary" className={cn(STYLES[status], className)}>
+      {Icon && <Icon className={status === 'rendering' ? 'animate-spin' : undefined} />}
       {status}
-    </span>
+    </Badge>
   );
+}
+
+export function OriginBadge({ origin }: { origin: string }) {
+  return <Badge variant="outline">{origin === 'studio' ? 'Studio' : 'MCP'}</Badge>;
 }

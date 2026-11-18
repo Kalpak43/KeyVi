@@ -8,6 +8,27 @@
       "when": 1794813085369,
       "tag": "0000_yielding_black_widow",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794830356059,
+      "tag": "0001_magical_nicolaos",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794839175826,
+      "tag": "0002_opposite_omega_flight",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794972203319,
+      "tag": "0003_message_usage",
+      "breakpoints": true
     }
   ]
 }

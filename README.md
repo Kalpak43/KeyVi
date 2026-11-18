@@ -2,17 +2,17 @@
 
 The platform around [s2v](../html-video), the tool that turns an HTML slide deck into an MP4.
 
-- **Claude is the only author.** You connect this app to Claude as an **MCP server** and ask for a video. Claude reads the s2v guide, writes the deck (HTML, sub-decks, fonts, images), sends it over MCP, and gets back links and a contact-sheet image. It shows you the links and iterates.
+- **Two ways to author.** (1) Connect this app to Claude as an **MCP server** and ask for a video in a chat: Claude reads the s2v guide, writes the deck, sends it over MCP and gets back links and a contact-sheet image. (2) **Studio**, the web editor: describe the video in a prompt box, watch an agent build it, then edit it precisely by prompting, with frames and dragged regions as annotations. Both work on the same projects and versions.
 - **Every render is a new version.** Sources, assets, plan, lint report, video and contact sheet are stored per version. Nothing is overwritten. A failed render is stored too.
 - **One project per chat.** The MCP server cannot see the chat, so Claude calls `create_project` at the start and passes the project id in later calls (the tool descriptions say so).
-- **The web UI is read-only** and has no AI. It shows the projects, their versions, the video, the sources, the assets and the plan. The only editable field is the link to the chat.
+- **Studio.** The web UI is an editor, not a viewer. `/` is a prompt box (prompt, asset upload, canvas size); a project workspace has the conversation on the left and the video on the right: preview, a frame-accurate editor, sources, assets and plan. The user marks a frame, a region of a frame or a span of time, writes what to change, and a server-side agent (Gemini, Anthropic or OpenAI) edits the deck, renders a new version and checks the result. Without a model key the editor stores the requests and hands them to a Claude chat over MCP. Spec: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Architecture
 
 ```
 Claude ──MCP (Streamable HTTP)──▶ web  /api/mcp ──HTTP──▶ s2v service (lint, render, frames)
-                                   │  └─ UI (Next.js, server components)
-                                   ├──▶ Postgres  (projects, versions, files, artifacts)
+                                   │  ├─ UI (Next.js) + /api/projects/** + the Studio agent ──▶ model API (Gemini / Anthropic / OpenAI)
+                                   ├──▶ Postgres  (projects, versions, files, artifacts, uploads, messages)
                                    └──▶ MinIO     (public-read bucket "s2v": every file and output)
 ```
 
@@ -26,8 +26,57 @@ Bucket keys:
 ```
 projects/<projectId>/v<n>/source/<path>                          the files exactly as the model sent them
 projects/<projectId>/v<n>/output/{video.mp4,sheet.png,plan.json,measurements.json}
+projects/<projectId>/v<n>/sheets/<hash>.png                      contact sheets (cached by their frames, columns, width, region)
+projects/<projectId>/v<n>/thumbs/<frame>.png                     timeline thumbnails (320 px wide)
+projects/<projectId>/v<n>/frames/<frame>-<w>.png                 single frames at width w
+projects/<projectId>/uploads/assets/<name>                       the user's uploads
+projects/<projectId>/annotations/<uuid>[-crop|-start].png        annotation images (outlined frame or span sheet, region crop, span start frame)
 fonts/google/<family-slug>/<weight>[i].ttf                       Google Fonts cache (shared by all projects)
 ```
+
+## Studio
+
+Studio is the web editor. The full spec is [docs/STUDIO.md](docs/STUDIO.md); this is the short version.
+
+**Flow.** The home prompt creates a project (origin `studio`) and starts a run. The workspace shows the conversation (messages, the running job's activity, the composer) next to the video. The video side has a version switcher, **Preview** and **Editor** tabs, and **Source**, **Assets** and **Plan**. In the editor the user steps through the video frame by frame (the player seeks to the middle of a frame), sees a timeline built from `plan.json` (holds, transitions, cuts, thumbnails) or a keyframe strip, and attaches an **annotation** to the next message: the whole frame (*Revise frame*), a dragged rectangle (*Revise*), or a span of time on the timeline (*Revise span*, optionally with a region). Several annotations fit in one message. The UI says "keyframe"; the API and the model say "slide".
+
+**Agent.** A run is one assistant message. The agent (`src/lib/studio/agent.ts`) works on an in-memory workspace seeded from the base version's files plus the project's uploads (always at `assets/<name>`), with the tools `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `lint`, `render`, `contact_sheet` and `get_frames`. It starts an edit with the current video as a keyframes contact sheet. Each annotation arrives as text (frame, time, slide, hold or transition, a region in canvas px and in %), an outlined image and a crop; a span arrives as a contact sheet of the span with its tile legend and the slides and transitions it covers. `render` stores a new version and returns its sheet and, for annotated requests, the annotated frames of the new version for comparison. Limits: 40 model turns per run, one run per project, cancellable.
+
+**Providers.** The loop is written against a small interface (`src/lib/studio/llm/`); each vendor is one adapter file plus one line in the registry.
+
+| Provider | Adapter | Default model | Status |
+| --- | --- | --- | --- |
+| `gemini` | `gemini.ts` (`@google/genai`) | `gemini-3.8-flash` | has run end to end |
+| `anthropic` | `anthropic.ts` (`@anthropic-ai/sdk`, prompt caching) | `claude-fable-5-2` | never run |
+| `openai` | `openai.ts` (`openai`, Responses API) | `gpt-6-astra` | never run |
+| `fake` | `fake.ts` | `fake-scripted` | dev only: `LLM_PROVIDER=fake`, never auto-selected; drives the real tools without a key |
+
+`LLM_PROVIDER` picks one; unset, the first provider with a key wins (gemini, anthropic, openai). `LLM_MODEL` overrides the default model. With no key the editor still works for viewing and for requests handed to a Claude chat.
+
+**Queue.** Requests sent while a run is going wait as `queued` (one run and one version each, in order). *Send now* adds one to the running job instead: the job takes it before its next model call and renders again. Stop or a failed run pauses the queue (*Resume*). A run still `running` after a server restart is marked `failed` ("interrupted by a server restart") the next time the state is read.
+
+**Progress** is written to the assistant message (`events`: text, tool calls, versions; about every 700 ms). The client polls `GET /api/projects/[id]/state` every 1.5 s while a job runs and every 8 s otherwise.
+
+### Studio HTTP API
+
+Details, request and response shapes and status codes: [docs/STUDIO.md](docs/STUDIO.md#http-api).
+
+| Route | Does |
+| --- | --- |
+| `POST /api/projects` | multipart `prompt`, `files`, optional `size`, `fps`: creates a project, stores uploads and the message, starts generation (`{ id }`, 201). Without a provider the message is stored for a Claude chat (`target: mcp`) |
+| `GET /api/projects/[id]/state` | `ProjectState`: project, `agent: { available, provider, model }`, `running`, versions, messages, uploads |
+| `PATCH /api/projects/[id]` | `{ title?, chatUrl? }` |
+| `POST /api/projects/[id]/messages` | `{ text, annotations?, baseVersion?, target?, mode? }`: annotations are resolved against `plan.json` and their images made; `studio` starts a run (202), or queues when one is going (`mode: 'now'` = steer); `mcp` stores a pending request |
+| `POST /api/projects/[id]/messages/[messageId]/send-now` | adds a queued request to the running job, or starts it when nothing runs |
+| `POST /api/projects/[id]/messages/[messageId]/run` | "Run now": starts an in-app run for a parked or pending MCP request, or retries a failed or cancelled one |
+| `DELETE /api/projects/[id]/messages/[messageId]` | removes a request that is still queued or waiting to be added |
+| `POST /api/projects/[id]/queue/resume` | starts the oldest queued request |
+| `POST /api/projects/[id]/cancel` | cancels the running job |
+| `POST /api/projects/[id]/uploads`, `DELETE …/uploads/[uploadId]` | user assets (max 25 MB each), stored as `assets/<sanitised name>` |
+| `GET /api/projects/[id]/versions/[n]/timeline` | slides, holds and transitions from `plan.json`, thumbnails (320 px, cached) |
+| `GET /api/projects/[id]/versions/[n]/frame/[frame]?w=960` | one frame as PNG (cached) |
+
+Types for all of it are in `src/lib/studio/types.ts`.
 
 ## Run it
 
@@ -53,7 +102,7 @@ npm install
 npm run dev                        # http://localhost:3000, migrations run on start
 ```
 
-`.env` is read by both Compose and `next dev`. Other scripts: `npm run lint`, `npm run build`, `npm run typecheck`, `npm run db:generate` (after editing `src/db/schema.ts`), `npm run smoke`.
+`.env` is read by both Compose and `next dev`. To try Studio without a model key, set `LLM_PROVIDER=fake` in `.env` (a scripted provider that drives the real tools). Other scripts: `npm run lint`, `npm run build`, `npm run typecheck`, `npm run db:generate` (after editing `src/db/schema.ts`), `npm run smoke`.
 
 ### Smoke test
 
@@ -81,7 +130,12 @@ A render takes from seconds to minutes. If your client times out, raise its tool
 | `get_project(project_id, version?)` | Versions and the files of one version (default latest): text sources inline, binary assets as links |
 | `lint_deck(project_id, entry, files, fonts?, options?)` | Diagnostics from the service; nothing stored |
 | `render(project_id, entry, files, fonts?, note?, options?)` | Stores sources as version n, renders, stores outputs; returns the verify line, warnings, links (video, sheet, plan, measurements, project page) and the contact sheet as image content. A lint or render failure is stored as a `failed` version and returned with its diagnostics |
-| `get_frames(project_id, version?, frames?, times?, width?)` | PNG frames (image content) of a rendered version, up to 32 |
+| `get_frames(project_id, version?, frames?, times?, width?, region?)` | PNG frames (image content) of a rendered version, up to 32; `region` crops each frame (normalised x, y, w, h) |
+| `get_contact_sheet(project_id, version?, mode?, from_frame?, to_frame?, count?, frames?, columns?, width?)` | One labelled grid image plus a text legend (tile → frame, time, keyframe, hold/transition). `mode: "keyframes"` (default): a tile per keyframe and per non-cut transition; `"range"`: `count` frames spread over `from_frame..to_frame` to inspect a transition; or explicit `frames`. Cached in the bucket under `projects/<id>/v<n>/sheets/` |
+| `patch_render(project_id, changes, base_version?, fonts?, note?, entry?, resolves_requests?)` | Builds a new version from a stored version (default: latest with files) plus `changes` (per file: `edits` = exact string replacements, `content`, or `delete`) and renders it, so a small fix does not resend the deck. A non-matching edit is a tool error and nothing is rendered |
+| `list_edit_requests(project_id)` | The user's pending requests written in the web editor (target `mcp`): text, base version, each annotation in words (frame, time, slide, region in canvas px) with its outlined frame image (and a crop), after the contact sheet (keyframes) of the version the request is about |
+
+`render` and `patch_render` take `resolves_requests: number[]` (ids from `list_edit_requests`): those requests are marked done with the new version number when the render succeeds. `get_project` lists the user's uploads and the number of pending requests. `render`, `lint_deck` and `patch_render` add the project's uploads automatically at their `assets/...` paths (a file sent at the same path wins). Projects made by `create_project` have origin `mcp`.
 
 `files` is `[{ path, content, encoding: 'utf8' | 'base64' }]`; paths are relative, forward slashes, no `..`.
 
@@ -105,16 +159,20 @@ Downloads go to `https://fonts.googleapis.com/css2?family=…` (a plain request 
 ## Data model
 
 ```
-projects   id (short slug), title, chat_url?, created_at, updated_at
+projects   id (short slug), title, chat_url?, origin 'mcp' (default) | 'studio', created_at, updated_at
 versions   id, project_id, number (unique per project), note, entry, options (json),
            status 'rendering' | 'rendered' | 'failed', lint (json: errors, warnings, diagnostics, report?),
            result (json: frames, width, height, fps, seconds, renderSeconds, verified, versions, size),
            error?, created_at
 files      version_id, path, kind 'source' | 'asset' (by extension), size, content_type, key
 artifacts  version_id, kind 'video' | 'sheet' | 'plan' | 'measurements', key, size, content_type
+uploads    id, project_id, path ('assets/<name>', unique per project), size, content_type, key, created_at
+messages   id, project_id, role 'user' | 'assistant', text, annotations (json, user), base_version?, target 'studio' | 'mcp'?,
+           status 'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled',
+           picked_by? (the assistant message whose run took a 'Send now' message), events (json, assistant), version_numbers (json), error?, created_at, updated_at
 ```
 
-Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv`; everything else (fonts, images, SVG) is an asset.
+Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. `uploads` and `messages` came with Studio (migrations `0001`, `0002`, both additive); `messages.usage` (migration `0003`) holds the tokens and cost of each Studio run (`LLM_PRICE_*` in `.env`). Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv`; everything else (fonts, images, SVG) is an asset.
 
 ## Environment variables
 
@@ -124,6 +182,7 @@ See `.env.example`.
 - `PUBLIC_BUCKET_URL`: links for the model and the browser.
 - `S2V_BUCKET_URL`: the bucket as the s2v container sees it.
 - `S2V_URL`: the render service.
+- `LLM_PROVIDER` (`gemini`, `anthropic`, `openai`, or the dev-only `fake`), `LLM_MODEL` (overrides the provider's default), `GEMINI_API_KEY` (alias `GOOGLE_API_KEY`), `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: Studio's agent. All optional; with no key the editor hands requests to a Claude chat.
 - `PUBLIC_APP_URL`: project links.
 - Compose only: `POSTGRES_*`, `MINIO_*`, `*_PORT`, `S2V_REPO`, `S2V_HEAP_MB`, `S2V_UID`/`S2V_GID`. The `web` container overrides the service URLs with its internal ones.
 
@@ -135,11 +194,17 @@ See `.env.example`.
 | `@modelcontextprotocol/sdk`, `zod` | The MCP server and tool input schemas |
 | `drizzle-orm`, `pg`, `drizzle-kit` (dev) | Postgres access and migrations |
 | `@aws-sdk/client-s3` | Talking to MinIO |
+| `@google/genai`, `@anthropic-ai/sdk`, `openai` | The Studio agent's provider adapters |
+| `sharp` | Annotation images (outlined frame, crops), contact sheets (labels, grid), `get_frames` regions |
 | `highlight.js` | Syntax highlighting of sources and plan (core + 4 languages) |
-| `tailwindcss`, `@tailwindcss/postcss` (dev) | Styling |
+| `tailwindcss`, `@tailwindcss/postcss` (dev), `tw-animate-css`, `class-variance-authority` | Styling |
+| `shadcn` (style `base-nova`), `@base-ui/react` | The UI components in `src/components/ui/` (Base UI primitives, not Radix) |
+| `lucide-react`, `sonner`, `next-themes` | Icons, toasts, light and dark theme |
+| `react-markdown`, `remark-gfm` | The model's messages in the conversation |
+| `react-resizable-panels` | The resizable sidebar / video split |
 | `tsx` (dev) | Runs the smoke script and migrations from TypeScript |
 | `typescript`, `eslint`, `eslint-config-next`, `@types/*` (dev) | Types and lint |
 
 ## Not now
 
-Auth (single local user), isolation of untrusted decks, quotas, timeouts on the render call, deleting projects or versions.
+Auth (single local user), isolation of untrusted decks, quotas, cost or time limits on a Studio run beyond its 40 model turns, deleting projects or versions, a hit-test that tells the model which element is under a marked region, sending annotation images of earlier requests to the model again, and fonts for the contact sheet labels in the web Docker image. More in "Studio editor (s2v platform)" in `../html-video/docs/gaps.md`.

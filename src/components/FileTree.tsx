@@ -1,4 +1,5 @@
-import Link from 'next/link';
+'use client';
+
 
 interface Node {
   name: string;
@@ -21,25 +22,26 @@ function build(paths: string[]): Node {
   return root;
 }
 
-function List({ node, selected, href }: { node: Node; selected: string; href: (p: string) => string }) {
+function List({ node, selected, onSelect }: { node: Node; selected: string; onSelect: (p: string) => void }) {
   const kids = [...node.children.values()].sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name));
   return (
     <ul className="space-y-0.5">
       {kids.map((k) =>
         k.file ? (
           <li key={k.path}>
-            <Link
-              href={href(k.path)}
-              className={`block truncate rounded px-2 py-1 text-sm hover:bg-line ${selected === k.path ? 'bg-accent/10 font-medium text-accent' : ''}`}
+            <button
+              type="button"
+              onClick={() => onSelect(k.path)}
+              className={`block w-full truncate rounded px-2 py-1 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${selected === k.path ? 'bg-accent font-medium text-accent-foreground' : ''}`}
             >
               {k.name}
-            </Link>
+            </button>
           </li>
         ) : (
           <li key={k.path}>
-            <div className="px-2 py-1 text-sm text-muted">▾ {k.name}/</div>
-            <div className="ml-3 border-l border-line pl-1">
-              <List node={k} selected={selected} href={href} />
+            <div className="px-2 py-1 text-sm text-muted-foreground">▾ {k.name}/</div>
+            <div className="ml-3 border-l pl-1">
+              <List node={k} selected={selected} onSelect={onSelect} />
             </div>
           </li>
         ),
@@ -48,6 +50,6 @@ function List({ node, selected, href }: { node: Node; selected: string; href: (p
   );
 }
 
-export function FileTree({ paths, selected, href }: { paths: string[]; selected: string; href: (p: string) => string }) {
-  return <List node={build(paths)} selected={selected} href={href} />;
+export function FileTree({ paths, selected, onSelect }: { paths: string[]; selected: string; onSelect: (p: string) => void }) {
+  return <List node={build(paths)} selected={selected} onSelect={onSelect} />;
 }

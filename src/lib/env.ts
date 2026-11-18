@@ -35,4 +35,20 @@ export const env = {
   get s2vUrl() {
     return trim(process.env.S2V_URL ?? 'http://localhost:8080');
   },
+  /** Studio's agent provider: LLM_PROVIDER, else the first with a key (gemini, anthropic, openai). */
+  get llmProvider() {
+    return (process.env.LLM_PROVIDER?.trim().toLowerCase() || '') as '' | 'gemini' | 'anthropic' | 'openai' | 'fake';
+  },
+  get llmModel() {
+    return process.env.LLM_MODEL?.trim() || '';
+  },
+  get geminiApiKey() {
+    return process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || '';
+  },
+  get anthropicApiKey() {
+    return process.env.ANTHROPIC_API_KEY?.trim() || '';
+  },
+  get openaiApiKey() {
+    return process.env.OPENAI_API_KEY?.trim() || '';
+  },
 };

@@ -1,36 +1,37 @@
 import Link from 'next/link';
+import { FilmIcon } from 'lucide-react';
 import type { ProjectSummary } from '@/lib/projects';
-import { fmtDate } from '@/lib/format';
 import { publicUrl } from '@/lib/storage';
-import { StatusBadge } from './StatusBadge';
+import { Card } from '@/components/ui/card';
+import { OriginBadge, StatusBadge } from './StatusBadge';
+import { timeAgo } from './time';
 
 export function ProjectCard({ p }: { p: ProjectSummary }) {
   return (
-    <Link
-      href={`/projects/${p.id}`}
-      className="group block overflow-hidden rounded-xl border border-line bg-card transition hover:border-accent hover:shadow-md"
-    >
-      <div className="aspect-video w-full overflow-hidden border-b border-line bg-black/5">
-        {p.sheetKey ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={publicUrl(p.sheetKey)} alt={`Contact sheet of ${p.title}`} loading="lazy" className="h-full w-full object-cover object-top" />
-        ) : (
-          <div className="flex h-full items-center justify-center text-sm text-muted">no render yet</div>
-        )}
-      </div>
-      <div className="space-y-1.5 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <h2 className="font-semibold leading-snug group-hover:text-accent">{p.title}</h2>
-          {p.latestStatus && <StatusBadge status={p.latestStatus} />}
+    <Link href={`/projects/${p.id}`} className="group block rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+      <Card className="gap-0 overflow-hidden py-0 transition-shadow group-hover:shadow-md">
+        <div className="aspect-video w-full overflow-hidden border-b bg-muted">
+          {p.sheetKey ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={publicUrl(p.sheetKey)} alt="" loading="lazy" className="h-full w-full object-cover object-top" />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
+              <FilmIcon className="size-5" />
+              no render yet
+            </div>
+          )}
         </div>
-        <p className="text-sm text-muted">
-          {p.versionCount} version{p.versionCount === 1 ? '' : 's'}
-          {p.latestNumber ? ` · latest v${p.latestNumber}` : ''}
-        </p>
-        <p className="text-xs text-muted">
-          created {fmtDate(p.createdAt)} · updated {fmtDate(p.updatedAt)}
-        </p>
-      </div>
+        <div className="space-y-2 p-4">
+          <h3 className="line-clamp-2 font-medium leading-snug">{p.title}</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <OriginBadge origin={p.origin} />
+            {p.latestStatus && <StatusBadge status={p.latestStatus} />}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {p.versionCount} version{p.versionCount === 1 ? '' : 's'} · updated <span suppressHydrationWarning>{timeAgo(p.updatedAt)}</span>
+          </p>
+        </div>
+      </Card>
     </Link>
   );
 }

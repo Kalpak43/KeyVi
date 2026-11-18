@@ -17,6 +17,8 @@ export const projects = pgTable('projects', {
   id: text('id').primaryKey(),
   title: text('title').notNull(),
   chatUrl: text('chat_url'),
+  /** 'mcp': made in a Claude chat; 'studio': made in the web editor. */
+  origin: text('origin').$type<'mcp' | 'studio'>().notNull().default('mcp'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -98,7 +100,88 @@ export const artifacts = pgTable(
   (t) => [primaryKey({ columns: [t.versionId, t.kind] })],
 );
 
-export const projectsRelations = relations(projects, ({ many }) => ({ versions: many(versions) }));
+/** User-provided assets of a project; always present in the workspace at `path` (assets/<name>). */
+export const uploads = pgTable(
+  'uploads',
+  {
+    id: serial('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    size: bigint('size', { mode: 'number' }).notNull(),
+    contentType: text('content_type').notNull(),
+    key: text('key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('uploads_project_path').on(t.projectId, t.path), index('uploads_project_idx').on(t.projectId)],
+);
+
+export type StoredAnnotation = {
+  version: number;
+  frame: number;
+  region: { x: number; y: number; w: number; h: number } | null;
+  note?: string;
+  toFrame?: number;
+  toTime?: number;
+  covers?: Array<{ type: 'hold'; slide: number; partial: boolean } | { type: 'transition'; kind: string; from: number; to: number; partial: boolean }>;
+  time: number;
+  slide: number | null;
+  segment: { type: 'hold'; slide: number } | { type: 'transition'; kind: string; from: number; to: number } | null;
+  imageUrl: string | null;
+  /** bucket keys (server-side only; the DTO exposes imageUrl) */
+  imageKey?: string | null;
+  cropKey?: string | null;
+  /** spans: the start frame with the region outlined (the sheet is imageKey) */
+  startKey?: string | null;
+};
+export type StoredEvent =
+  | { t: 'text'; text: string }
+  | { t: 'tool'; id: string; name: string; summary: string; status: 'running' | 'ok' | 'error'; detail?: string; imageUrl?: string }
+  | { t: 'version'; number: number; status: 'rendered' | 'failed' }
+  | { t: 'pickup'; ids: number[] };
+
+/** Tokens a Studio run used, summed over its model calls (`turns` holds each call). `input` includes `cached`. */
+export interface StoredUsage {
+  provider: string;
+  model: string;
+  calls: number;
+  input: number;
+  cached: number;
+  output: number;
+  thoughts: number;
+  /** USD from LLM_PRICE_* (per million tokens); null when no prices are set */
+  costUsd: number | null;
+  turns: { input: number; cached: number; output: number; thoughts: number }[];
+}
+
+/** The conversation of the Studio editor (and the requests handed to a Claude chat over MCP). */
+export const messages = pgTable(
+  'messages',
+  {
+    id: serial('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    role: text('role').$type<'user' | 'assistant'>().notNull(),
+    text: text('text').notNull().default(''),
+    annotations: jsonb('annotations').$type<StoredAnnotation[] | null>(),
+    baseVersion: integer('base_version'),
+    target: text('target').$type<'studio' | 'mcp'>(),
+    status: text('status').$type<'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled'>().notNull(),
+    /** user messages added to a running run (steer): the assistant message that took them */
+    pickedBy: integer('picked_by'),
+    events: jsonb('events').$type<StoredEvent[]>(),
+    versionNumbers: jsonb('version_numbers').$type<number[]>(),
+    usage: jsonb('usage').$type<StoredUsage | null>(),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('messages_project_idx').on(t.projectId)],
+);
+
+export const projectsRelations = relations(projects, ({ many }) => ({ versions: many(versions), uploads: many(uploads), messages: many(messages) }));
 export const versionsRelations = relations(versions, ({ one, many }) => ({
   project: one(projects, { fields: [versions.projectId], references: [projects.id] }),
   files: many(files),
@@ -115,3 +198,5 @@ export type Project = typeof projects.$inferSelect;
 export type Version = typeof versions.$inferSelect;
 export type FileRow = typeof files.$inferSelect;
 export type ArtifactRow = typeof artifacts.$inferSelect;
+export type UploadRow = typeof uploads.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;

@@ -64,7 +64,7 @@ async function main() {
   const tools = (await client.listTools()).tools;
   const names = tools.map((t) => t.name).sort();
   console.log('tools:', names.join(', '));
-  for (const n of ['get_guide', 'create_project', 'list_projects', 'get_project', 'lint_deck', 'render', 'get_frames']) {
+  for (const n of ['get_guide', 'create_project', 'list_projects', 'get_project', 'lint_deck', 'render', 'get_frames', 'patch_render', 'list_edit_requests']) {
     check(names.includes(n), `tool ${n} listed`);
   }
   const resources = (await client.listResources()).resources;
@@ -118,6 +118,14 @@ async function main() {
   const fr = await callTool({ name: 'get_frames', arguments: { project_id: projectId, version: 1, frames: [0, 100, 250], width: 480 } }, undefined, { timeout: 5 * 60_000 });
   const frImgs = imagesOf(fr);
   check(!fr.isError && frImgs.length === 3 && frImgs.every((i) => i.mimeType === 'image/png' && isPng(i.data!)), 'get_frames: 3 PNG images', fr.isError ? textOf(fr) : `${frImgs.length} images`);
+  // list_edit_requests on a project with no editor requests
+  const ler = await callTool({ name: 'list_edit_requests', arguments: { project_id: projectId } });
+  check(!ler.isError && textOf(ler).includes('No pending edit requests'), 'list_edit_requests: none pending');
+  // patch_render: change one string of version 1 and render a new version
+  const pr = await callTool({ name: 'patch_render', arguments: { project_id: projectId, changes: [{ path: 'revenue.html', edits: [{ old_string: 'Revenue 2025', new_string: 'Revenue 2025 (patched)' }] }], note: 'smoke patch' } }, undefined, { timeout: 10 * 60_000 });
+  check(!pr.isError && /Rendered version 2/.test(textOf(pr)), 'patch_render: version 2 rendered', pr.isError ? textOf(pr) : '');
+  const prBad = await callTool({ name: 'patch_render', arguments: { project_id: projectId, changes: [{ path: 'revenue.html', edits: [{ old_string: 'no such text anywhere', new_string: 'x' }] }] } });
+  check(!!prBad.isError && textOf(prBad).includes('Nothing was rendered'), 'patch_render: a non-matching edit is a tool error');
   // 8. get_project
   const gp = await callTool({ name: 'get_project', arguments: { project_id: projectId } });
   const gpText = textOf(gp);

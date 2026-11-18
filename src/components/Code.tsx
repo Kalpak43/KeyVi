@@ -29,7 +29,7 @@ function splitLines(html: string): string[] {
   });
 }
 
-/** A highlighted, line-numbered code block (server component). */
+/** A highlighted, line-numbered code block. */
 export function Code({ code, filename }: { code: string; filename: string }) {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   const lang = LANG[ext];
@@ -41,11 +41,11 @@ export function Code({ code, filename }: { code: string; filename: string }) {
   }
   const lines = splitLines(html);
   return (
-    <pre className="hljs overflow-x-auto rounded-lg border border-line bg-card py-3 font-mono text-[12.5px] leading-5">
+    <pre className="hljs overflow-x-auto rounded-lg border bg-card py-3 font-mono text-[12.5px] leading-5">
       <code>
         {lines.map((l, i) => (
           <div key={i} className="flex">
-            <span className="w-12 shrink-0 select-none pr-3 text-right text-muted/70">{i + 1}</span>
+            <span className="w-12 shrink-0 select-none pr-3 text-right text-muted-foreground/60">{i + 1}</span>
             <span className="whitespace-pre pr-4" dangerouslySetInnerHTML={{ __html: l || ' ' }} />
           </div>
         ))}
