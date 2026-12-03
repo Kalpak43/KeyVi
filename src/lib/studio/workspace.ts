@@ -5,6 +5,7 @@ import { latestVersion, versionFiles, getVersion } from '../projects';
 import { getObject } from '../storage';
 import { listUploads } from './uploads';
 import type { Version } from '@/db/schema';
+import type { SlideIds } from './slides';
 
 interface Entry {
   size: number;
@@ -22,6 +23,8 @@ const MAX_READ_CHARS = 120_000;
 export class Workspace {
   private files = new Map<string, Entry>();
   dirty = false;
+  /** stable slide ids per deck file, for the slide tools (see slides.ts) */
+  slideIds = new Map<string, SlideIds>();
   entry = 'deck.html';
   baseVersion: number | null = null;
 

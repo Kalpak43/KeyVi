@@ -1,3 +1,4 @@
+import { Agent, fetch as undiciFetch } from 'undici';
 import { env } from './env';
 import type { Diagnostic } from '@/db/schema';
 
@@ -65,10 +66,14 @@ export type RenderOutcome =
 
 export class S2vUnavailableError extends Error {}
 
+// Renders of long decks run for many minutes before the service answers: Node's built-in fetch would give up after 5 min
+// without response headers (undici's default headersTimeout/bodyTimeout), so s2v calls go through an agent with none.
+const noTimeouts = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+
 async function call<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
-  let res: Response;
+  let res: Awaited<ReturnType<typeof undiciFetch>>;
   try {
-    res = await fetch(`${env.s2vUrl}${path}`, init);
+    res = await undiciFetch(`${env.s2vUrl}${path}`, { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher: noTimeouts });
   } catch (e) {
     throw new S2vUnavailableError(
       `The s2v render service at ${env.s2vUrl} is not reachable (${e instanceof Error ? e.message : String(e)}).`,

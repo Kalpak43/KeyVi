@@ -8,3 +8,5 @@ next-env.d.ts
 /tmp
 .DS_Store
 scripts/.out
+scripts/audio-library/out
+__pycache__

@@ -7,10 +7,17 @@ import * as s2v from '../s2v';
 import { projectUrl, versionUrl } from '../projects';
 import type { LlmTool } from './llm/types';
 import { extractFrames, loadPlan, videoKeyOf } from './timeline';
-import type { StoredAnnotation } from '@/db/schema';
+import type { Diagnostic, StoredAnnotation } from '@/db/schema';
+import { summariseDiagnostics } from '../diagnostics';
+import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator } from '../generator';
+import { AudioError, listVoices, prepareAudio } from '../audio';
+import { expandEffects } from '../effects';
+import type { DeckFile } from '../s2v';
 import { cropRegion } from './annotations';
 import { buildContactSheet, sheetLegend, SheetError } from './sheet';
 import type { Workspace } from './workspace';
+import { MAX_DECK_WRITE, runSlideTool, SLIDE_TOOLS, slideIdsNote } from './slide-tools';
+import { motionCheck } from './slides';
 
 export type ToolPart = { type: 'text'; text: string } | { type: 'image'; mediaType: string; data: string };
 export interface ToolOutcome {
@@ -68,7 +75,7 @@ export const TOOLS: LlmTool[] = [
   },
   {
     name: 'write_file',
-    description: 'Create or fully replace a text file (HTML, CSS, SVG, JSON...). For small changes to an existing file use edit_file instead.',
+    description: `Create or fully replace a text file (HTML, CSS, SVG, JSON...). A deck or sub-deck file may be at most ${MAX_DECK_WRITE} characters here: write its head and first slide, then use the slides tool. For small changes to other files use edit_file.`,
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
   },
   {
@@ -85,20 +92,16 @@ export const TOOLS: LlmTool[] = [
       required: ['path', 'old_string', 'new_string'],
     },
   },
+  ...SLIDE_TOOLS,
   {
     name: 'delete_file',
     description: 'Delete a file from the workspace (not possible for user uploads).',
     inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   },
   {
-    name: 'lint',
-    description: 'Check the workspace with s2v lint without rendering (a few seconds). Errors stop a render; fix warnings too where they matter.',
-    inputSchema: { type: 'object', properties: { fonts: fontsInput } },
-  },
-  {
     name: 'render',
     description:
-      'Render the whole workspace to an MP4 and store it as a NEW version (takes seconds to minutes). Returns the verify line, warnings and the contact sheet as an image: LOOK at it. On failure returns the diagnostics. Unrendered edits are lost, so always finish with a successful render.',
+      'Render the workspace as it is to an MP4 and store it as a NEW version (takes seconds to minutes). Returns the verify line, warnings grouped by code and the contact sheet as an image: LOOK at it. On failure returns the diagnostics. Unrendered edits are lost, so always finish with a successful render. If the deck comes from a generator and you changed the generator, use generate instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -107,6 +110,48 @@ export const TOOLS: LlmTool[] = [
         entry: { type: 'string', description: 'Entry HTML file (default: the current entry).' },
       },
       required: ['note'],
+    },
+  },
+  {
+    name: 'generate',
+    description: `Write or change the Python generator, run it, put the files it writes into the workspace, then render them exactly as render does (check first, new version, verify line, GENERATOR CHECK, warnings grouped by code, contact sheet): the whole cycle in ONE call. First time: pass the whole program as \`code\`. After that: pass \`edits\` (exact replacements in the generator) and never the whole program again. With neither, it runs the generator as it is. With render: false it only runs it and checks the deck (no version). Code and edits are kept even when the run fails; a failed run returns the traceback and leaves the generated files as they were. ${GENERATOR_HELP}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'The whole generator program: only to create it (or, rarely, replace it entirely).' },
+        edits: {
+          type: 'array',
+          description: 'Changes to the existing generator, applied in order before it runs: old_string must match exactly once (include enough context) unless replace_all. If any edit does not match, nothing is changed or run.',
+          items: {
+            type: 'object',
+            properties: { old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } },
+            required: ['old_string', 'new_string'],
+          },
+        },
+        generator: { type: 'string', description: 'Path of the generator in the workspace (default "gen.py").' },
+        note: { type: 'string', description: 'One line saying what this version changes.' },
+        fonts: fontsInput,
+        entry: { type: 'string', description: 'Entry HTML file the generator writes (default: the current entry, usually deck.html).' },
+        render: { type: 'boolean', description: 'false: run and check only, no render (default true).' },
+      },
+      required: ['note'],
+    },
+  },
+  {
+    name: 'list_voices',
+    description: 'The ElevenLabs voices available for narration. Only when the user asks for a particular voice: put its name in data-voice on the deck root.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'lint',
+    description:
+      'Check the deck without rendering or storing a version (a few seconds). Use it only to list ONE warning code in full (`code`, since render and generate group warnings by code). render and generate already check the deck first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'List every diagnostic with this code (e.g. "morph-ancestor-paint").' },
+        fonts: fontsInput,
+      },
     },
   },
   {
@@ -145,12 +190,16 @@ export const TOOLS: LlmTool[] = [
 const ok = (text: string, detail?: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: false, detail });
 const err = (text: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: true, detail: text.slice(0, 200) });
 
-const fmtDiag = (ds: { level: string; code: string; message: string; slide?: number }[]) =>
-  ds.length ? ds.map((d) => `- ${d.level} [${d.code}]${d.slide ? ` slide ${d.slide}` : ''}: ${d.message}`).join('\n') : '(none)';
+const fmtDiag = (ds: Diagnostic[], code?: string) => summariseDiagnostics(ds, { code, lintTool: 'lint' });
 
 /** A one-line description for the activity feed. */
 export function summarise(name: string, input: Record<string, unknown>): string {
   const p = typeof input.path === 'string' ? ` ${input.path}` : '';
+  if (name === 'generate') {
+    const g = typeof input.generator === 'string' ? input.generator : 'gen.py';
+    const n = Array.isArray(input.edits) ? input.edits.length : 0;
+    return `generate ${g}${typeof input.code === 'string' ? ` (new, ${input.code.length} chars)` : ''}${n ? ` (${n} edit${n === 1 ? '' : 's'})` : ''}`;
+  }
   if (name === 'contact_sheet') {
     const f = input.frames as unknown[] | undefined;
     if (f?.length) return `contact_sheet ${f.length} frames`;
@@ -160,6 +209,15 @@ export function summarise(name: string, input: Record<string, unknown>): string 
   if (name === 'get_frames') {
     const n = ((input.frames as unknown[] | undefined)?.length ?? 0) + ((input.times as unknown[] | undefined)?.length ?? 0);
     return `get_frames ${n} frame${n === 1 ? '' : 's'}`;
+  }
+  if (name === 'slides') {
+    const ops = Array.isArray(input.ops) ? (input.ops as { op?: string }[]) : [];
+    const kinds = [...new Set(ops.map((o) => o.op))].join('/');
+    return `slides${p} ${ops.length} op${ops.length === 1 ? '' : 's'}${kinds ? ` (${kinds})` : ''}`;
+  }
+  if (name === 'read_slides') {
+    const ids = Array.isArray(input.ids) ? (input.ids as string[]) : [];
+    return `read_slides${p} ${ids.slice(0, 6).join(' ')}${ids.length > 6 ? ' …' : ''}${input.head ? ' +head' : ''}`;
   }
   return `${name}${p}`;
 }
@@ -197,41 +255,91 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
       }
       case 'write_file': {
         const a = pathArg.extend({ content: z.string() }).parse(rawInput);
+        // a generator (.py) holds deck markup in templates: it is the compact form, so no size limit
+        if (a.content.length > MAX_DECK_WRITE && !a.path.endsWith('.py') && /<section\b[^>]*\sdata-slide/i.test(a.content)) {
+          return err(
+            `Not written: ${a.path} would be ${a.content.length} characters of deck in one write (limit ${MAX_DECK_WRITE}). Decks are built and changed slide by slide: write_file the head with the deck root and the first slide only, then add and change slides with the slides tool (insert, copy_of + edits, edit, replace). For an existing deck use outline, read_slides and slides.`,
+          );
+        }
         ws.write(a.path, a.content);
-        return ok(`wrote ${a.path} (${Buffer.byteLength(a.content)} bytes)`, `${Buffer.byteLength(a.content)} bytes`);
+        return ok(`wrote ${a.path} (${Buffer.byteLength(a.content)} bytes)${await slideIdsNote(ws, a.path)}`, `${Buffer.byteLength(a.content)} bytes`);
       }
       case 'edit_file': {
         const a = pathArg.extend({ old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() }).parse(rawInput);
         const n = await ws.edit(a.path, a.old_string, a.new_string, a.replace_all);
-        return ok(`edited ${a.path} (${n} replacement${n === 1 ? '' : 's'})`, `${n} replacement${n === 1 ? '' : 's'}`);
+        return ok(`edited ${a.path} (${n} replacement${n === 1 ? '' : 's'})${await slideIdsNote(ws, a.path)}`, `${n} replacement${n === 1 ? '' : 's'}`);
       }
       case 'delete_file': {
         const a = pathArg.parse(rawInput);
         ws.delete(a.path);
         return ok(`deleted ${a.path}`);
       }
+      case 'list_voices': {
+        const v = await listVoices();
+        return ok(v.length ? v.join('\n') : 'No voices available (is ELEVENLABS_API_KEY set?).', `${v.length} voices`);
+      }
       case 'lint': {
-        const a = z.object({ fonts: fontsSchema }).parse(rawInput ?? {});
-        const files = await withFonts(ws, a.fonts);
+        const a = z.object({ fonts: fontsSchema, code: z.string().optional() }).parse(rawInput ?? {});
+        if (!ws.has(ws.entry)) return err(`entry "${ws.entry}" does not exist in the workspace.`);
+        const { files, audio } = await deckFor(ws, a.fonts);
         const r = await s2v.lintDeck({ entry: ws.entry, files, options: undefined });
         return {
-          parts: [{ type: 'text', text: `${r.errors} error(s), ${r.warnings} warning(s)${r.errors ? ' (the deck would not render)' : ''}\n\n${fmtDiag(r.diagnostics)}${r.report ? `\n\n${r.report}` : ''}` }],
+          parts: [{ type: 'text', text: `${audio ? `${audio}\n\n` : ''}${r.errors} error(s), ${r.warnings} warning(s)${r.errors ? ' (the deck would not render)' : ''}\n\n${fmtDiag(r.diagnostics, a.code)}` }],
           isError: false,
           detail: `${r.errors} errors, ${r.warnings} warnings`,
         };
       }
-      case 'render': {
-        const a = z.object({ note: z.string().optional(), fonts: fontsSchema, entry: z.string().optional() }).parse(rawInput ?? {});
+      case 'render':
+      case 'generate': {
+        const a = z
+          .object({
+            note: z.string().optional(),
+            fonts: fontsSchema,
+            entry: z.string().optional(),
+            generator: z.string().optional(),
+            render: z.boolean().optional(),
+            code: z.string().optional(),
+            edits: z.array(z.object({ old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() })).optional(),
+          })
+          .parse(rawInput ?? {});
         if (a.entry) ws.entry = a.entry;
-        if (!ws.has(ws.entry)) return err(`entry "${ws.entry}" does not exist in the workspace. Write it first or pass entry.`);
-        const files = await withFonts(ws, a.fonts, true);
+        const genPath = a.generator || 'gen.py';
+        let changed = '';
+        if (name === 'generate' && (a.code !== undefined || a.edits?.length)) {
+          const r = await changeGenerator(ws, genPath, a.code, a.edits ?? []);
+          if ('error' in r) return err(r.error);
+          changed = r.done;
+        }
+        const gen = name === 'generate' ? await generate(ws, genPath) : null;
+        if (gen && 'error' in gen) return err(`${changed ? `${changed} (kept)\n` : ''}${gen.error}`);
+        if (gen && changed) gen.report = `${changed}\n${gen.report}`;
+        let genHead = gen ? `${gen.report}\n\n` : '';
+        if (!ws.has(ws.entry)) return err(`${genHead}entry "${ws.entry}" does not exist in the workspace. ${gen ? 'The generator must write it, or pass entry.' : 'Write it first or pass entry.'}`);
+        const { files, audio } = await deckFor(ws, a.fonts, true);
+        if (audio) genHead += `${audio}\n\n`;
+        // check first, so a deck with errors costs no version (and the model needs no separate lint call)
+        const pre = await s2v.lintDeck({ entry: ws.entry, files, options: undefined });
+        if (gen && a.render === false) {
+          return {
+            parts: [{ type: 'text', text: `${genHead}Not rendered (render: false). ${pre.errors} error(s), ${pre.warnings} warning(s)${pre.errors ? ' (the deck would not render)' : ''}\n\n${fmtDiag(pre.diagnostics)}` }],
+            isError: pre.errors > 0,
+            detail: `generated; ${pre.errors} errors, ${pre.warnings} warnings`,
+          };
+        }
+        if (pre.errors > 0) {
+          return {
+            parts: [{ type: 'text', text: `${genHead}Not rendered: the deck has ${pre.errors} error(s), ${pre.warnings} warning(s). No version was stored.\n\n${fmtDiag(pre.diagnostics)}\n\nFix the errors and render again.` }],
+            isError: true,
+            detail: `not rendered: ${pre.errors} lint errors`,
+          };
+        }
         const r = await renderAndStore({ projectId: ctx.projectId, entry: ws.entry, files, note: a.note?.slice(0, 500) });
         const v = r.version;
         const head = `version: ${v.number}\nthis version: ${versionUrl(ctx.projectId, v.number)}\nproject page: ${projectUrl(ctx.projectId)}`;
         if (!r.outcome.ok) {
           const o = r.outcome;
           return {
-            parts: [{ type: 'text', text: `Render FAILED at stage "${o.stage}" (stored as version ${v.number}, failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${fmtDiag(o.diagnostics)}${o.report ? `\n\n${o.report}` : ''}\n\nFix the problem and render again.` }],
+            parts: [{ type: 'text', text: `${genHead}Render FAILED at stage "${o.stage}" (stored as version ${v.number}, failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${fmtDiag(o.diagnostics)}\n\nFix the problem and render again.` }],
             isError: true,
             detail: `v${v.number} failed: ${o.message.slice(0, 160)}`,
             version: { number: v.number, status: 'failed' },
@@ -240,16 +348,24 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         ws.dirty = false;
         const o = r.outcome;
         const warnings = o.diagnostics.filter((d) => d.level === 'warning');
+        let motion: string | null = null;
+        try {
+          motion = motionCheck(await ws.readText(ws.entry));
+        } catch {
+          /* not a parseable deck: no check */
+        }
         const parts: ToolPart[] = [
           {
             type: 'text',
             text: [
+              ...(gen || audio ? [genHead.trimEnd(), ''] : []),
               `Rendered version ${v.number}.`,
               o.verified,
               `${o.width}×${o.height}, ${o.fps} fps, ${o.frames} frames, ${o.seconds}s; rendered in ${o.renderSeconds}s`,
               head,
               `Warnings (${warnings.length}):`,
               fmtDiag(warnings),
+              ...(motion ? [motion] : []),
               'The contact sheet follows as an image. Check it against the request.',
             ].join('\n'),
           },
@@ -329,14 +445,73 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         void artifactOf;
         return { parts, isError: false, detail: `${frames.length} frames of v${v.number}` };
       }
+      case 'outline':
+      case 'read_slides':
+      case 'slides': {
+        const r = await runSlideTool(name, rawInput, ws);
+        return ok(r.text, r.detail);
+      }
       default:
         return err(`unknown tool "${name}"`);
     }
   } catch (e) {
     if (e instanceof z.ZodError) return err(`bad arguments for ${name}: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`);
     if (e instanceof FontError) return err(`fonts: ${e.message} Nothing was rendered.`);
+    if (e instanceof AudioError) return err(`${e.message}\nNothing was rendered.`);
     return err(e instanceof Error ? e.message : String(e));
   }
+}
+
+/** Run a generator on the workspace's files and write its output into the workspace (nothing on failure). */
+async function generate(ws: Workspace, genPath: string): Promise<{ report: string } | { error: string }> {
+  if (!ws.has(genPath)) return { error: `no such generator: ${genPath}. Pass the program as code to create it.` };
+  try {
+    const run = await runGenerator(genPath, await ws.deckFiles((p) => !ws.isText(p)));
+    for (const f of run.files) {
+      if (f.encoding === 'utf8') ws.write(f.path, f.content);
+      else ws.putBytes(f.path, Buffer.from(f.content, 'base64'));
+      ws.slideIds.delete(f.path); // a regenerated deck starts its slide ids afresh
+    }
+    ws.dirty = true;
+    const notes = await Promise.all(run.files.filter((f) => f.encoding === 'utf8').slice(0, 4).map((f) => slideIdsNote(ws, f.path)));
+    return { report: generatorReport(genPath, run) + notes.join('') };
+  } catch (e) {
+    if (e instanceof GeneratorError) return { error: `${e.message}\nFix it: call generate again with edits to ${genPath}.` };
+    throw e;
+  }
+}
+
+/** Create the generator from `code`, or apply `edits` to it; all edits apply or none. Returns a one-line note. */
+async function changeGenerator(
+  ws: Workspace,
+  genPath: string,
+  code: string | undefined,
+  edits: { old_string: string; new_string: string; replace_all?: boolean }[],
+): Promise<{ done: string } | { error: string }> {
+  if (!genPath.endsWith('.py')) return { error: `the generator must be a .py file (got "${genPath}"). Nothing was changed or run.` };
+  let text = code;
+  if (text === undefined) {
+    if (!ws.has(genPath)) return { error: `no generator ${genPath} yet: pass the whole program as code first. Nothing was run.` };
+    text = await ws.readText(genPath);
+  }
+  for (const [i, e] of edits.entries()) {
+    const n = e.old_string ? text.split(e.old_string).length - 1 : 0;
+    const which = `edit ${i + 1} of ${edits.length}`;
+    if (!e.old_string) return { error: `${which}: old_string is empty. Nothing was changed or run.` };
+    if (n === 0) return { error: `${which}: old_string not found in ${genPath}${code !== undefined ? ' (after code)' : ''}. Copy it exactly (read_file ${genPath} if unsure). Nothing was changed or run.` };
+    if (n > 1 && !e.replace_all) return { error: `${which}: old_string occurs ${n} times in ${genPath}; add context or set replace_all. Nothing was changed or run.` };
+    text = e.replace_all ? text.split(e.old_string).join(e.new_string) : text.replace(e.old_string, () => e.new_string);
+  }
+  ws.write(genPath, text);
+  const what = code !== undefined ? `wrote ${genPath} (${Buffer.byteLength(text)} bytes)` : `applied ${edits.length} edit${edits.length === 1 ? '' : 's'} to ${genPath}`;
+  return { done: code !== undefined && edits.length ? `${what}, then ${edits.length} edit(s)` : what };
+}
+
+/** The files to lint or render: workspace + Google Fonts (withFonts) + the sound the deck asks for (Phase 9), with its summary line. */
+async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, remember = false): Promise<{ files: DeckFile[]; audio: string }> {
+  const fx = await expandEffects(await withFonts(ws, fonts, remember));
+  const r = await prepareAudio(ws.entry, fx.files as DeckFile[]);
+  return { files: r.files, audio: [fx.report, r.summary].filter(Boolean).join('\n') };
 }
 
 /** Workspace files + requested Google Fonts. A stale fonts/fonts.css is replaced by the generated one. */

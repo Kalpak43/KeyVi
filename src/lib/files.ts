@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 /** Text files that are part of the deck's source; everything else is an asset. */
-const SOURCE_EXT = new Set(['.html', '.htm', '.css', '.js', '.mjs', '.json', '.txt', '.md', '.xml', '.csv']);
+const SOURCE_EXT = new Set(['.html', '.htm', '.css', '.js', '.mjs', '.json', '.txt', '.md', '.xml', '.csv', '.py']);
 
 export function classify(p: string): 'source' | 'asset' {
   return SOURCE_EXT.has(path.posix.extname(p).toLowerCase()) ? 'source' : 'asset';
@@ -18,6 +18,7 @@ const TYPES: Record<string, string> = {
   '.md': 'text/markdown; charset=utf-8',
   '.xml': 'application/xml',
   '.csv': 'text/csv; charset=utf-8',
+  '.py': 'text/x-python; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',

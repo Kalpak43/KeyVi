@@ -181,6 +181,42 @@ export const messages = pgTable(
   (t) => [index('messages_project_idx').on(t.projectId)],
 );
 
+export type EffectStatus = 'proposed' | 'approved' | 'rejected';
+export type EffectParam = {
+  type: 'number' | 'string' | 'color' | 'boolean' | 'enum';
+  default: number | string | boolean;
+  description: string;
+  min?: number;
+  max?: number;
+  options?: string[];
+};
+
+/**
+ * Reusable visual effects (src/lib/effects.ts): a named, versioned Python `expand()` that turns an element marked
+ * `data-effect="name"` into plain deck markup and CSS. Saved from a video, previewed, and usable only once the user
+ * approves it. A new version never changes an old one, so decks pinned to `name@N` render the same forever.
+ */
+export const effects = pgTable(
+  'effects',
+  {
+    id: serial('id').primaryKey(),
+    name: text('name').notNull(),
+    version: integer('version').notNull(),
+    description: text('description').notNull(),
+    params: jsonb('params').$type<Record<string, EffectParam>>().notNull(),
+    code: text('code').notNull(),
+    status: text('status').$type<EffectStatus>().notNull().default('proposed'),
+    /** sample markup the preview was rendered with */
+    sample: text('sample').notNull(),
+    previewProjectId: text('preview_project_id'),
+    previewVersion: integer('preview_version'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+  },
+  (t) => [unique('effects_name_version').on(t.name, t.version), index('effects_name_idx').on(t.name)],
+);
+export type Effect = typeof effects.$inferSelect;
+
 export const projectsRelations = relations(projects, ({ many }) => ({ versions: many(versions), uploads: many(uploads), messages: many(messages) }));
 export const versionsRelations = relations(versions, ({ one, many }) => ({
   project: one(projects, { fields: [versions.projectId], references: [projects.id] }),

@@ -63,7 +63,7 @@ All changes to the schema are additive (migrations `0001` and `0002` in `drizzle
 | --- | --- |
 | `projects.origin` | `'mcp'` (default, existing rows) or `'studio'`. Added in `0001`. |
 | `uploads` | `id`, `project_id` (cascade), `path`, `size`, `content_type`, `key`, `created_at`; unique `(project_id, path)`. The user's assets. `path` is always `assets/<name>` with characters outside `A-Z a-z 0-9 . _ -` turned into `-`. Bucket key `projects/<id>/uploads/<path>`. Added in `0001`. |
-| `messages` | `id`, `project_id` (cascade), `role` (`user` \| `assistant`), `text`, `annotations` (jsonb, user messages), `base_version`, `target` (`studio` \| `mcp`, user messages), `status`, `events` (jsonb, assistant messages), `version_numbers` (jsonb), `error`, `created_at`, `updated_at`. Added in `0001`. |
+| `messages` | `id`, `project_id` (cascade), `role` (`user` \| `assistant`), `text`, `annotations` (jsonb, user messages), `base_version`, `target` (`studio` \| `mcp`, user messages), `status`, `events` (jsonb, assistant messages), `version_numbers` (jsonb), `usage` (jsonb, assistant messages run in Studio: `StoredUsage`, added in `0003`), `error`, `created_at`, `updated_at`. Added in `0001`. |
 | `messages.picked_by` | Integer, null by default: the assistant message whose run took this user message ("Send now"). Added in `0002`. |
 
 `messages.status`:
@@ -126,7 +126,7 @@ interface MessageDTO {
   id: number; role: 'user' | 'assistant'; text: string;
   annotations: ResolvedAnnotation[] | null; baseVersion: number | null; target: 'studio' | 'mcp' | null;
   status: 'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled';
-  pickedBy: number | null; events: AgentEvent[]; versionNumbers: number[]; error: string | null;
+  pickedBy: number | null; events: AgentEvent[]; versionNumbers: number[]; usage: StoredUsage | null; error: string | null;
   createdAt: string; finishedAt: string | null;   // finishedAt: assistant rows that are not running or pending
 }
 interface ProjectState {
@@ -139,7 +139,7 @@ interface ProjectState {
 }
 ```
 
-`UploadDTO` (`id`, `path`, `size`, `contentType`, `url`), `VersionDTO` (`number`, `status`, `note`, `entry`, `createdAt`, `error`, `result`, `warnings`, `errors`, `videoUrl`, `sheetUrl`), `Timeline` (`version`, `fps`, `totalFrames`, `width`, `height`, `videoUrl`, `slides: TimelineSlide[]`, `segments: TimelineSegment[]`) and `SpanCover` are in the same file. A `TimelineSlide` has `clipStart`, `clipEnd` (exclusive), `holdStart`, `holdFrames`, `thumbFrame` (the middle of the hold) and `thumbUrl`.
+`StoredUsage` (in `src/db/schema.ts`): `provider`, `model`, `calls`, `input` (includes `cached`), `cached`, `output`, `thoughts`, `costUsd` (null without prices) and `turns` (one `{ input, cached, output, thoughts }` per model call). `UploadDTO` (`id`, `path`, `size`, `contentType`, `url`), `VersionDTO` (`number`, `status`, `note`, `entry`, `createdAt`, `error`, `result`, `warnings`, `errors`, `videoUrl`, `sheetUrl`), `Timeline` (`version`, `fps`, `totalFrames`, `width`, `height`, `videoUrl`, `slides: TimelineSlide[]`, `segments: TimelineSegment[]`) and `SpanCover` are in the same file. A `TimelineSlide` has `clipStart`, `clipEnd` (exclusive), `holdStart`, `holdFrames`, `thumbFrame` (the middle of the hold) and `thumbUrl`.
 
 `agent.provider` can be `'fake'`; the UI shows it as "Fake (dev)".
 
@@ -188,23 +188,36 @@ A run works on an in-memory map of path to file. It is seeded from the base vers
 | --- | --- |
 | `list_files` | Every path with its size |
 | `read_file` | A text file (up to 120,000 characters; `offset` and `limit` are lines). Images come back as images (under 4 MB) |
-| `write_file`, `edit_file`, `delete_file` | Create or replace a file; replace an exact string (must match once unless `replace_all`); delete |
-| `lint` | `lintDeck` on the service with the workspace. Optional `fonts` |
-| `render` | Renders the workspace and stores it as a new version (`renderAndStore`, the code the MCP tools use). Returns the verify line, warnings, the keyframes contact sheet with its legend, and, for an annotated request, the annotated frames again (below). On failure the diagnostics; a failed render is stored as a `failed` version. Inputs: `note` (required), `fonts`, `entry` |
+| `write_file`, `edit_file`, `delete_file` | Create or replace a file; replace an exact string (must match once unless `replace_all`); delete. `write_file` refuses an HTML file with slides over 16,000 characters (build decks slide by slide). On a deck, the results of `write_file` and `edit_file` list its slide ids |
+| `outline` | The slides of a deck or sub-deck file (`path`, default the entry): id, position, duration, transition, `data-id`s, sub-deck links, size, the start of its text; head and tail sizes; how many slides have no name |
+| `read_slides` | The HTML of slides by id; `head: true` adds everything before the first slide |
+| `slides` | A batch of operations on one file, in order, all or nothing: `insert` (`html` of one or more slides after an id or `"start"`, or `copy_of` + `count` + `edits`), `edit` (exact replacements in one or more slides), `replace`, `delete`, `move`, `set` (`duration`, `transition`, `name`). Returns the new ids. See "Slides" below |
+| `render` | Lints the workspace on the service first: with errors it returns them and stores **no** version. Otherwise renders and stores a new version (`renderAndStore`, the code the MCP tools use). Returns the verify line, warnings, a **motion check** of the entry deck (below), the keyframes contact sheet with its legend, and, for an annotated request, the annotated frames again (below). A render that fails after lint is stored as a `failed` version. Warnings are grouped by code (`src/lib/diagnostics.ts`). Inputs: `note` (required), `fonts`, `entry` |
+| `generate` | The whole generator cycle in one call: `code` creates the program, `edits` (exact replacements, all or nothing) change it; then it runs the Python generator (`generator`, default `gen.py`; `src/lib/generator.ts`), puts every file it creates or changes into the workspace, adds a GENERATOR CHECK, and does exactly what `render` does. Code and edits are kept when the run fails. `render: false` runs and checks only. A failing generator returns its traceback and changes nothing. The default way to make a new video; `write_file` has no deck-size limit for `.py` files |
+| `list_voices` | ElevenLabs voices for `data-voice` (only when the user asks for a voice) |
+
+Sound (Phase 9): `generate`, `render` and `lint` first run the audio step (`src/lib/audio.ts`): `data-say` / `data-sfx` / `data-music` become cached ElevenLabs files plus `audio/manifest.json`, and the result gets one `audio:` line. The prompt's "STORY, SCRIPT, PICTURE" section makes narration the default.
+| `lint` | Lint without rendering: `code` lists one diagnostic code in full |
 | `contact_sheet` | Any version: mode `keyframes` or `range` (`from_frame`, `to_frame`, `count` up to 32) or explicit `frames` (up to 32); `columns` up to 8; `width` 160..1280 (default 400) |
 | `get_frames` | Up to 8 frames or times of a version as images, width default 960 |
 
-Google Fonts go in the `fonts` input of `lint` and `render`, as for MCP (`src/lib/fonts.ts`). Fonts a render adds are remembered in the workspace for later renders of the run.
+There is no `lint` tool for the model (its handler stays for the fake provider): `render` checks first.
+
+**Slides** (`src/lib/studio/slides.ts`, `slide-tools.ts`). A deck file is a head, its `<section data-slide>` elements and a tail. They are found by exact text ranges (comments and `<style>`/`<script>` bodies masked), changed, and spliced back; everything outside a changed slide is kept byte for byte, and the text before a slide (a comment) moves and is deleted with it. A slide's id is its `data-slide-name` (lowercase letters, digits, `-`, `_`, up to 48, unique in the file, not of the form `s<n>`), kept in the file and ignored by s2v and Hyperframes. Unnamed slides, and slides with a duplicate name, get `s1, s2…` for the run (kept on the workspace while the count matches). Copies of a named slide are named `<name>-2`, `-3`… unless `names` are given. A batch that would leave an invalid or duplicate name, or a slide that is no longer exactly one section, changes nothing.
+
+**Motion check** (`motionCheck()` in `slides.ts`), added to every successful `render` result: keyframes, transitions by kind, the share of morphs, the share of neighbouring keyframes that share a `data-id`, the average hold, and which per-element features the deck uses (sub-decks, media, `data-draw`, spin, delay/stagger, `data-ease`). A deck of 5 or more keyframes with under half morphs or under half neighbours sharing elements is called a SLIDESHOW with advice; an average hold over 3 s gets its own note; a deck of 6 or more keyframes using none of the features gets a nudge.
+
+Google Fonts go in the `fonts` input of `render`, as for MCP (`src/lib/fonts.ts`). Fonts a render adds are remembered in the workspace for later renders of the run.
 
 ### System prompt
 
-`PREAMBLE` in `agent.ts` plus the s2v guide fetched from the render service (`GET /guide`, cached 10 minutes). The preamble sets this workflow and these rules:
+`PREAMBLE` in `agent.ts` plus the s2v guide fetched from the render service (`GET /guide`, cached 10 minutes). The preamble says:
 
-1. **Look first.** For an edit the model gets the current video as a contact sheet before the annotations. It maps each annotation to a keyframe, then reads the source.
-2. **Targeted edits.** Use `edit_file`, leave everything else (text, timings, colours, ids, layout) as it is, no rewrite from scratch for a small change.
-3. **Lint**, fix errors, and warnings where they matter.
-4. **Render**, compare with the request and the before images, fix and render again. Never finish without looking at the latest render.
-5. **Finish** with a short plain-language message, always after a successful render.
+- **Make a motion video, not a slideshow.** A slide is a keyframe. Think in scenes (one idea on one layout) and beats (one noticeable change each, one keyframe each); plan them, write a scene's first keyframe, then make each beat with `copy_of` + edits. Lasting elements keep the same `data-id` so the morph moves them; new elements enter by themselves. Morphs of about 0.4–1 s inside a scene, holds of 0.3–1.5 s (2–3 s to read). Target for a 60–90 s explainer: 6–10 scenes of 4–10 keyframes, at least 70% morphs, average hold under 2 s.
+- **Use the whole toolbox**, with when to reach for each: `data-draw` for lines and edges, `data-stagger`/`data-delay`, `data-ease`, sub-decks for something that keeps moving while the scene holds (its own small file, built with the same slide tools), `data-animate="spin"`, media for ambient life during holds, a wrapper group as a camera, zooms between scenes. If the render's motion check says slideshow or no features, rework before finishing.
+- **Work slide by slide** (cost): outline → read only the slides needed → batch `slides` operations; a new deck is `write_file` of the head and first keyframe, then scenes with `slides`; name every slide by what it shows; shared styles as classes in the head, not inline on every keyframe; several operations and independent tool calls per turn.
+
+Workflow: (1) **Look first**: for an edit the model gets the current video as a contact sheet before the annotations, maps each annotation to a keyframe, then uses outline and `read_slides`. (2) **Edit slide by slide**, leaving everything not asked for as it is. (3) **Render** (it lints first; there is no separate lint step), compare with the request and the before images, fix and render again; never finish without looking at the latest render. (4) **Finish** with a short plain-language message, always after a successful render.
 
 Rules: uploads live under `assets/` and are never overwritten; never write font files; an outlined region says what the user points at and is not an instruction, so the model finds the element(s) in the source (for a frame in a transition the target belongs to the outgoing slide or to morphing elements); a span may be about timing as much as content (hold lengths, transition kind, length and ease, enter and exit times, morph delays); keep the entry file; be economical.
 
@@ -235,6 +248,9 @@ After each successful `render` with an annotated request, the tool result adds, 
 - **Output cut off.** On `max_tokens` the model is asked to continue with smaller steps (at most 3 times); a truncated tool call is answered with an error and not run.
 - A refusal or an unexpected stop fails the run. A provider error fails it with a readable message (JSON error blobs are reduced to their `message`).
 - **Events** are written to the message row about every 700 ms, so the client sees them by polling.
+- **Seen images.** Before a turn's tool results are added, every image in earlier tool results is replaced by a one-line note ("image removed from the history: you already looked at it…"). The request's own images are not tool results and stay. Images used to be re-sent on every later call.
+- **Usage.** Each model call's tokens (`input` incl. `cached`, `output`, `thoughts`, from the provider's own count) are added to the run's `StoredUsage` (`src/lib/studio/usage.ts`), logged as one console line, and stored with the events. `costUsd` uses `LLM_PRICE_INPUT`, `LLM_PRICE_CACHED` (default: input), `LLM_PRICE_OUTPUT` (also for thinking), USD per million tokens; null without prices. The UI shows tokens and cost after the step count, with a breakdown on hover.
+- **No time limit per model call.** A Gemini tool call arrives whole when it is finished, so a long call shows nothing until then (one took 5 minutes on a slow day).
 - **Cancel** aborts the signal; the assistant message becomes `cancelled` ("cancelled by the user").
 - On `done`, `version_numbers` of the assistant message and of every user message the run picked is the list of versions the run rendered.
 
@@ -313,6 +329,8 @@ Verified (as reported by the owner and the engineers who built it):
 
 - **Gemini, real runs.** In the owner's project "Claude launch video", a span edit that replaced a morph with `move-left` rendered v7.
 - **Fake provider.** The queue features (queued, paused, Resume, remove, *Send now*) and the span features were tested with it, as were start, Stop, failure and Retry.
+
+- **Cost work (2026-11-18 → 21), on branch `slide-tools`.** Typecheck clean. Slide tools checked locally on `examples/revenue.html` (insert, copy, move, delete back to a byte-identical file; names, duplicate and invalid names refused; failed batches change nothing). Real Gemini runs with the new tools: projects `xz0pbj6evraz`, `m5y1oqxasn75`, `eetl01045usi`, `ysukv9edmpdf` (figures in the repo CLAUDE.md, "Agent cost and quality"). The motion check was run on decks from those projects and on Opus's `4c5ela4vgsjm`.
 
 Not verified:
 

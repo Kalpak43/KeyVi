@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import sharp from 'sharp';
@@ -18,6 +20,11 @@ import {
   versionFiles,
   versionUrl,
 } from '@/lib/projects';
+import { AudioError, listVoices, prepareAudio } from '@/lib/audio';
+import { catalogueLine, decideEffect, EffectError, expandEffects, listEffects, proposeEffect, renderPreview } from '@/lib/effects';
+import { summariseDiagnostics } from '@/lib/diagnostics';
+import { VIDEO_CRAFT } from '@/lib/video-craft';
+import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
 import { renderAndStore, type RenderReport } from '@/lib/render';
 import { annotationImages, describeAnnotations, spanLegend } from '@/lib/studio/annotations';
 import { pendingMcpRequests, resolveRequests } from '@/lib/studio/messages';
@@ -56,7 +63,11 @@ This is the platform around the s2v tool. The guide below describes the tool its
 - **Every render is a new version.** Sources, assets, plan, lint report, video and contact sheet are stored per version. A failed render is stored too, with its diagnostics.
 - **Use the links.** Tool results contain bucket links to the video, the contact sheet and the plan, and a link to the project page in the web UI. Give the user the video link and the project page link, and describe what they will see.
 - **Look at the video, before and after.** Before editing an existing project, call \`get_contact_sheet\` to see the current video (one labelled tile per keyframe and transition); \`list_edit_requests\` also includes it. \`render\` returns its contact sheet as an image: check it against what was asked before claiming the video is good. Use \`get_contact_sheet\` with \`mode: "range"\` to inspect one transition or hold frame by frame, then \`get_frames\` for full-size single frames.
-- **Fix errors, read warnings.** Errors stop the render. Warnings (fonts not embedded, overflow, ...) are worth fixing.
+- **Fix errors, read warnings.** Errors stop the render. Warnings (fonts not embedded, overflow, ...) are worth fixing. Warnings come grouped by code (count, slides, first message); \`lint_deck\` with \`code\` lists one code in full.
+- **Generators (code mode): write the program, not the deck.** Hand-written keyframes repeat the whole scene on every beat, and you pay for every repeated character. Instead send a Python generator (e.g. \`gen.py\`): helpers for the parts that repeat (a node, a label, a bar), a function that returns one keyframe's elements for a given state, the states as data, loops that add the keyframes, and positions and sizes computed in code. Make it as SHORT as possible without lowering the video's quality (readability does not matter): write nothing twice, never one function per keyframe (a function that runs once means a scene function or a state list is missing), compute algorithm steps (traversals, searches, paths) and loop over them one beat per step, terse names and one-liners are fine. The result includes a GENERATOR CHECK (size, keyframes, how many times larger the deck is than the code, single-use functions, literal markup): fold what it flags into helpers and data. Pass \`generator: "gen.py"\` to \`render\`, \`lint_deck\` or \`patch_render\`: the server runs it, adds the files it writes to the deck, then checks or renders them, and the generator is stored with the version. After the first send, never resend the whole generator. Later changes: either edit the generator (\`patch_render\` with \`edits\` to it and \`generator\` set again; this regenerates the whole deck) or fix one keyframe of the generated deck directly with \`patch_render\` (quick, but the next generator run overwrites it, so carry the fix into the generator too). Your choice per change. ${GENERATOR_HELP}
+- **Videos are narrated (unless the user asks for no voice).** Work story → script → picture: the arc as scenes, then one short spoken line per beat (about 150 words a minute), then each beat's picture showing what its line says. Put the line in \`data-say\` on its keyframe (no \`data-duration\` there: the voice sets the timing), \`data-take\` on each scene's first keyframe, \`data-sfx\` names on what arrives (at most one per beat), one \`data-music\` mood on the deck root; the guide's "Sound" section has the details. The server records the voice, effects and music with ElevenLabs (cached, so re-renders cost nothing) on \`lint_deck\`, \`render\` and \`patch_render\`, and the result has one audio line. \`list_voices\` only when the user wants a particular voice (\`data-voice\`). In a generator, keep each beat's line next to its state.
+
+${VIDEO_CRAFT}
 
 ---
 
@@ -65,13 +76,62 @@ This is the platform around the s2v tool. The guide below describes the tool its
 type Content = CallToolResult['content'];
 
 const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
+const KIT_PATH = 's2v_kit.py';
+// read fresh whenever the file changes (a cached copy made kit edits invisible until a restart)
+const kitFiles = new Map<string, { mtimeMs: number; text: string }>();
+function kitFile(name: string): string {
+  const file = path.join(process.cwd(), 'kit', name);
+  const mtimeMs = statSync(file).mtimeMs;
+  const hit = kitFiles.get(name);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.text;
+  const text = readFileSync(file, 'utf8');
+  kitFiles.set(name, { mtimeMs, text });
+  return text;
+}
+function kitSource(): string {
+  return kitFile('s2v_kit.py');
+}
+function recipe(): string {
+  return kitFile('RECIPE.md');
+}
+
 const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: t }] });
 
-function formatDiagnostics(ds: Diagnostic[]): string {
-  if (ds.length === 0) return '(none)';
-  return ds
-    .map((d) => `- ${d.level} [${d.code}]${d.slide ? ` slide ${d.slide}` : ''}: ${d.message}`)
-    .join('\n');
+function formatDiagnostics(ds: Diagnostic[], code?: string): string {
+  return summariseDiagnostics(ds, { code, lintTool: 'lint_deck' });
+}
+
+const generatorSchema = z
+  .string()
+  .optional()
+  .describe(`Path of a Python generator among the files (e.g. "gen.py"), run before anything else; its output files are added to the deck (replacing files at the same paths). ${GENERATOR_HELP}`);
+
+/** Phase 9: the sound the deck asks for (narration, sound effects, music), made or taken from the cache, plus its summary line. */
+async function withAudio(entry: string, files: FileInput[]): Promise<{ files: FileInput[]; report: string } | { error: string }> {
+  try {
+    // effects first (src/lib/effects.ts): data-effect elements become plain markup + CSS, then the sound step
+    const fx = await expandEffects(files);
+    const r = await prepareAudio(entry, fx.files as FileInput[]);
+    const lines = [fx.report, r.summary].filter(Boolean).join('\n');
+    return { files: r.files as FileInput[], report: lines ? `${lines}\n\n` : '' };
+  } catch (e) {
+    if (e instanceof AudioError || e instanceof EffectError) return { error: `${e.message}\nNothing was rendered.` };
+    throw e;
+  }
+}
+
+/** Run the generator (when given) over the files. Returns the files with its output, and a report line for the result. */
+async function applyGenerator(files: FileInput[], generator: string | undefined): Promise<{ files: FileInput[]; report: string } | { error: string }> {
+  if (!generator) return { files, report: '' };
+  try {
+    // the house-style kit (kit/s2v_kit.py) is importable by every generator; a file of the same name sent by the model wins
+    const kit = files.some((f) => f.path === KIT_PATH) ? [] : [{ path: KIT_PATH, content: kitSource() }];
+    const run = await runGenerator(generator, [...files, ...kit]);
+    return { files: withGenerated(files, run) as FileInput[], report: `${generatorReport(generator, run)}\n\n` };
+  } catch (e) {
+    if (e instanceof GeneratorError) return { error: `${e.message}\nNothing was rendered. Fix the generator and call again.` };
+    throw e;
+  }
 }
 
 const fileSchema = z.object({
@@ -155,7 +215,7 @@ const resolvesSchema = z
   .describe('Ids of edit requests (from list_edit_requests) that this render fulfils. They are marked done with the new version number once the render succeeds.');
 
 /** The text/image result of a render, shared by render and patch_render. */
-async function renderResultContent(projectId: string, r: RenderReport, resolves?: number[]): Promise<CallToolResult> {
+async function renderResultContent(projectId: string, r: RenderReport, resolves?: number[], prefix = ''): Promise<CallToolResult> {
   const v = r.version;
   const head = `project_id: ${projectId}\nversion: ${v.number}\nproject page: ${projectUrl(projectId)}\nthis version: ${versionUrl(projectId, v.number)}`;
   if (!r.outcome.ok) {
@@ -165,7 +225,7 @@ async function renderResultContent(projectId: string, r: RenderReport, resolves?
       content: [
         {
           type: 'text',
-          text: `Render FAILED at stage "${o.stage}" (stored as version ${v.number}, status failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${formatDiagnostics(o.diagnostics)}${o.report ? `\n\n${o.report}` : ''}\n\nFix the problem and call render again (it becomes version ${v.number + 1}).${resolves?.length ? ' The edit requests you listed stay pending.' : ''}`,
+          text: `${prefix}Render FAILED at stage "${o.stage}" (stored as version ${v.number}, status failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${formatDiagnostics(o.diagnostics)}\n\nFix the problem and call render again (it becomes version ${v.number + 1}).${resolves?.length ? ' The edit requests you listed stay pending.' : ''}`,
         },
       ],
     };
@@ -178,6 +238,7 @@ async function renderResultContent(projectId: string, r: RenderReport, resolves?
     {
       type: 'text',
       text: [
+        ...(prefix ? [prefix.trimEnd(), ''] : []),
         `Rendered version ${v.number}.`,
         o.verified,
         `${o.width}×${o.height}, ${o.fps} fps, ${o.frames} frames, ${o.seconds}s; rendered in ${o.renderSeconds}s`,
@@ -238,6 +299,122 @@ export function createMcpServer(): McpServer {
       mimeType: 'text/markdown',
     },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: await loadGuide() }] }),
+  );
+
+  server.registerTool(
+    'list_voices',
+    {
+      title: 'List narration voices',
+      description: 'The ElevenLabs voices available for narration (name and id). Only needed when the user asks for a particular voice: put its name in data-voice on the deck root. Without data-voice the default voice is used.',
+      inputSchema: {},
+      annotations: ann('List narration voices', { readOnlyHint: true, idempotentHint: true, openWorldHint: true }),
+    },
+    async () => {
+      try {
+        const v = await listVoices();
+        return text(v.length ? v.join('\n') : 'No voices available (is ELEVENLABS_API_KEY set?).');
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    'get_video_recipe',
+    {
+      title: 'Get the one-shot video recipe',
+      description:
+        'Read this before making a video from a prompt in one go: the channel\'s one-shot method (brief, research only if the topic needs it, a story chain, cohesive narration, a visual plan in the topic\'s own terms) and the house-style kit (s2v_kit, importable by every generator) that draws and animates everything in the channel\'s style. With it a video is planned, written and rendered once, without a review round.',
+      inputSchema: {},
+      annotations: ann('Get the one-shot video recipe', { readOnlyHint: true, idempotentHint: true }),
+    },
+    async () => text(recipe()),
+  );
+
+  server.registerTool(
+    'list_effects',
+    {
+      title: 'List reusable effects',
+      description:
+        'The user\'s approved effects library: reusable visual effects (typing, pulse, …) with their parameters. Use one by putting data-effect="name" on an element (data-effect="name@N" pins a version) and optionally data-effect-params=\'{"param": value}\'; the platform expands it before rendering. Prefer an existing effect to hand-building the same thing.',
+      inputSchema: {},
+      annotations: ann('List reusable effects', { readOnlyHint: true, idempotentHint: true }),
+    },
+    async () => {
+      const list = await listEffects();
+      return text(list.length ? list.map(catalogueLine).join('\n') : 'The effects library is empty. Effects the user approves (see propose_effect) appear here.');
+    },
+  );
+
+  server.registerTool(
+    'propose_effect',
+    {
+      title: 'Propose an effect for the library',
+      description:
+        'Save an effect you built (e.g. one the user liked in this video) as a reusable, parameterised effect: renders a 5 s preview and stores it as PROPOSED. It is usable only after the user approves it: show them the preview link and ask; call decide_effect only with their answer. The effect is Python: `def expand(inner, attrs, p, ctx)` returns a dict with `inner` (new inner HTML of the element, optional), `attrs` (attributes to set; class/style are appended) and `css` (added once per deck). `p` holds the parameters (checked, defaults filled); ctx["prefix"] is a class/@keyframes prefix unique to the effect version (use it for every class and keyframe name), ctx["uid"] is unique per use. Make motion with CSS @keyframes and put data-media on the element (attrs {"data-media": ""}); s2v plays and seeks those animations (start: data-media-start "hold" or "enter"). No JavaScript. Take colours from parameters (default "currentColor" or theme-neutral), never hard-code one video\'s look. Standard library only.',
+      inputSchema: {
+        name: z.string().describe('Short lowercase name, e.g. "typing", "ice-melt". A new proposal of an existing name becomes its next version.'),
+        description: z.string().max(300).describe('One sentence: what it looks like and what to put it on.'),
+        params: z
+          .record(
+            z.string(),
+            z.object({
+              type: z.enum(['number', 'string', 'color', 'boolean', 'enum']),
+              default: z.union([z.number(), z.string(), z.boolean()]),
+              description: z.string().max(200),
+              min: z.number().optional(),
+              max: z.number().optional(),
+              options: z.array(z.string()).optional(),
+            }),
+          )
+          .describe('Parameters with type, default and one-line description.'),
+        code: z.string().max(400_000).describe('Python source defining expand(inner, attrs, p, ctx).'),
+        sample: z.string().max(2_000).describe('Markup for the preview, with data-effect="__EFFECT__" on the element that gets the effect, e.g. <h1 data-effect="__EFFECT__" style="font-size:120px">Hello</h1>.'),
+        fonts: fontsSchema.describe('Extra Google Fonts the effect or sample needs (Space Grotesk is always loaded), e.g. [{"family":"Handlee","weights":[400]}]. Decks using the effect must name these fonts too.'),
+      },
+      annotations: ann('Propose an effect for the library'),
+    },
+    async (input) => {
+      try {
+        const { fonts, ...def } = input;
+        const { row, projectId, files } = await proposeEffect(def);
+        const withFonts = await withGoogleFonts(files as FileInput[], [{ family: 'Space Grotesk', weights: [500, 700] }, ...(fonts ?? [])]);
+        if ('error' in withFonts) return fail(withFonts.error);
+        const rep = await renderPreview(row, projectId, withFonts.files);
+        const ok = rep.version.status === 'rendered';
+        return text(
+          `Proposed ${row.name}@${row.version} (not usable until the user approves it).\n` +
+            (ok ? `Preview: ${rep.links.video}\n` : `The preview render failed: ${rep.version.error ?? 'see the preview project'}\n`) +
+            `Show the user the preview and ask whether to add it to their library; then call decide_effect with their answer.`,
+        );
+      } catch (e) {
+        if (e instanceof EffectError) return fail(e.message);
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    'decide_effect',
+    {
+      title: 'Record the user\'s decision on a proposed effect',
+      description: 'Approve or reject a proposed effect. Call ONLY with the user\'s explicit answer after they have seen the preview; never approve on your own.',
+      inputSchema: {
+        name: z.string(),
+        version: z.number().int().positive(),
+        approve: z.boolean().describe('true = the user approved it into their library; false = they rejected it.'),
+      },
+      annotations: ann('Record the user\'s decision on a proposed effect'),
+    },
+    async ({ name, version, approve }) => {
+      try {
+        const row = await decideEffect(name, version, approve);
+        return text(approve ? `${row.name}@${row.version} is in the library: use data-effect="${row.name}".` : `${row.name}@${row.version} was rejected.`);
+      } catch (e) {
+        if (e instanceof EffectError) return fail(e.message);
+        throw e;
+      }
+    },
   );
 
   server.registerTool(
@@ -379,15 +556,21 @@ export function createMcpServer(): McpServer {
         files: z.array(fileSchema).describe('Every file of the deck except Google Fonts (those come from `fonts`).'),
         fonts: fontsSchema,
         options: optionsSchema,
+        generator: generatorSchema,
+        code: z.string().optional().describe('List every diagnostic with this code in full (warnings are otherwise grouped by code).'),
       },
       annotations: ann('Lint a deck', { readOnlyHint: true, idempotentHint: true }),
     },
-    async ({ project_id, entry, files: sent, fonts, options }) => {
+    async ({ project_id, entry, files: given, fonts, options, generator, code }) => {
       const unknown = await unknownProject(project_id);
       if (unknown) return unknown;
-      const withFonts = await withGoogleFonts(sent, fonts);
+      const gen = await applyGenerator(given, generator);
+      if ('error' in gen) return fail(gen.error);
+      const withFonts = await withGoogleFonts(gen.files, fonts);
       if ('error' in withFonts) return fail(withFonts.error);
-      const files = (await withUploads(project_id, withFonts.files)).files;
+      const sound = await withAudio(entry, (await withUploads(project_id, withFonts.files)).files);
+      if ('error' in sound) return fail(sound.error);
+      const files = sound.files;
       const bad = checkDeck(entry, files);
       if (bad) return fail(bad);
       try {
@@ -397,9 +580,9 @@ export function createMcpServer(): McpServer {
           content: [
             {
               type: 'text',
-              text: `${r.errors} error${r.errors === 1 ? '' : 's'}, ${r.warnings} warning${r.warnings === 1 ? '' : 's'}${
+              text: `${gen.report}${sound.report}${r.errors} error${r.errors === 1 ? '' : 's'}, ${r.warnings} warning${r.warnings === 1 ? '' : 's'}${
                 r.errors ? ' (the deck would not render)' : ''
-              }\n\n${formatDiagnostics(r.diagnostics)}${r.report ? `\n\n${r.report}` : ''}`,
+              }\n\n${formatDiagnostics(r.diagnostics, code)}`,
             },
           ],
         };
@@ -415,7 +598,7 @@ export function createMcpServer(): McpServer {
     {
       title: 'Render a deck',
       description:
-        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. The user\'s uploads (see get_project) are added automatically at their assets/... paths. Always render through this tool, never with local commands. Takes from seconds to several minutes. Returns the version number, the verify line, warnings, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
+        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. The user\'s uploads (see get_project) are added automatically at their assets/... paths. Always render through this tool, never with local commands. Takes from seconds to several minutes. With `generator`, the server runs that generator file first and renders its output (see the platform note). Returns the version number, the verify line, warnings grouped by code, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
       inputSchema: {
         project_id: z.string().describe('Id from create_project; the same for the whole chat.'),
         entry: z.string().describe('Path of the main deck among files, e.g. "deck.html".'),
@@ -424,19 +607,24 @@ export function createMcpServer(): McpServer {
         note: z.string().max(500).optional().describe('One line saying what changed in this version, e.g. "slower morph, bigger title".'),
         options: optionsSchema,
         resolves_requests: resolvesSchema,
+        generator: generatorSchema,
       },
       annotations: ann('Render a deck'),
     },
-    async ({ project_id, entry, files: sent, fonts, note, options, resolves_requests }) => {
+    async ({ project_id, entry, files: given, fonts, note, options, resolves_requests, generator }) => {
       const unknown = await unknownProject(project_id);
       if (unknown) return unknown;
-      const withFonts = await withGoogleFonts(sent, fonts);
+      const gen = await applyGenerator(given, generator);
+      if ('error' in gen) return fail(gen.error);
+      const withFonts = await withGoogleFonts(gen.files, fonts);
       if ('error' in withFonts) return fail(withFonts.error);
-      const files = (await withUploads(project_id, withFonts.files)).files;
+      const sound = await withAudio(entry, (await withUploads(project_id, withFonts.files)).files);
+      if ('error' in sound) return fail(sound.error);
+      const files = sound.files;
       const bad = checkDeck(entry, files);
       if (bad) return fail(bad);
       const r = await renderAndStore({ projectId: project_id, entry, files, note, options });
-      return renderResultContent(project_id, r, resolves_requests);
+      return renderResultContent(project_id, r, resolves_requests, gen.report + sound.report);
     },
   );
 
@@ -472,10 +660,11 @@ export function createMcpServer(): McpServer {
         note: z.string().max(500).optional().describe('One line saying what changed in this version.'),
         entry: z.string().optional().describe('Entry HTML path. Default: the base version\'s entry.'),
         resolves_requests: resolvesSchema,
+        generator: generatorSchema,
       },
       annotations: ann('Patch a version and render'),
     },
-    async ({ project_id, base_version, changes, fonts, note, entry, resolves_requests }) => {
+    async ({ project_id, base_version, changes, fonts, note, entry, resolves_requests, generator }) => {
       const unknown = await unknownProject(project_id);
       if (unknown) return unknown;
       if (base_version && !(await getVersion(project_id, base_version))) return fail(`Project ${project_id} has no version ${base_version}.`);
@@ -517,8 +706,18 @@ export function createMcpServer(): McpServer {
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }
+      let genReport = '';
+      if (generator) {
+        const gen = await applyGenerator((await ws.deckFiles((p) => !ws.isText(p))) as FileInput[], generator);
+        if ('error' in gen) return fail(gen.error);
+        for (const f of gen.files) {
+          if (f.encoding === 'base64') ws.putBytes(f.path, Buffer.from(f.content, 'base64'));
+          else ws.setText(f.path, f.content);
+        }
+        genReport = gen.report;
+      }
       if (entry) ws.entry = entry;
-      if (!ws.has(ws.entry)) return fail(`entry "${ws.entry}" does not exist after the changes.`);
+      if (!ws.has(ws.entry)) return fail(`${genReport}entry "${ws.entry}" does not exist after the changes.`);
       let files: FileInput[];
       try {
         const base = await ws.deckFiles((p) => Boolean(fonts?.length) && p === 'fonts/fonts.css');
@@ -527,6 +726,9 @@ export function createMcpServer(): McpServer {
         if (e instanceof FontError) return fail(`fonts: ${e.message} Nothing was rendered.`);
         throw e;
       }
+      const sound = await withAudio(ws.entry, files);
+      if ('error' in sound) return fail(sound.error);
+      files = sound.files;
       const bad = checkDeck(ws.entry, files);
       if (bad) return fail(bad);
       const r = await renderAndStore({
@@ -535,7 +737,7 @@ export function createMcpServer(): McpServer {
         files,
         note: note ?? `patch of v${ws.baseVersion}`,
       });
-      return renderResultContent(project_id, r, resolves_requests);
+      return renderResultContent(project_id, r, resolves_requests, genReport + sound.report);
     },
   );
 

@@ -90,6 +90,120 @@ The full list is in `../html-video/docs/gaps.md`, section "Studio editor (s2v pl
 - A frame in the middle of a transition shows two slides; the attribution is by instruction only.
 - Earlier conversation reaches the model as text only (last 16 messages, 2,500 characters each).
 - The Anthropic and OpenAI adapters have never run; Gemini has.
-- Runs live in the web process; a restart interrupts one. No cost or time limit per run beyond 40 model turns.
+- Runs live in the web process; a restart interrupts one. Tokens and cost are logged per run, but nothing limits them beyond 40 model turns, and a single model call has no time limit (a slow Gemini call has taken 5 minutes with nothing on screen).
 - Queue: a plain send while the queue is paused does not resume it; the paused bar can flash for a moment between runs; queued messages cannot be edited in place; the end-of-run race between *Send now* and a finishing run was checked by reading only.
 - No authentication (single local user), no deleting of projects or versions.
+
+## Agent cost and quality: progress and open problems (2026-11-18 → 21)
+
+Started from the owner's report that one small Studio chat cost ₹150 on Gemini. Every figure below uses the prices set
+in `.env` for `gemini-3.8-flash` (USD per million tokens: input 0.75, cached input 0.075, output and thinking 3.75) and,
+unless noted, the same prompt: "create a video explaining trees in DSA, 1–2 min".
+
+**Branch state.** Usage logging and the markdown chat are committed (`59d2ad0` on `studio-editor`, the restore point).
+Everything else below is on branch `slide-tools`, **not committed**.
+
+### Done
+
+- **Usage logging** (committed). Every provider returns `LlmTurnResult.usage` (`input` incl. `cached`, `output`,
+  `thoughts`); `src/lib/studio/usage.ts` sums it per run; each call logs `[studio] msg N call K (provider/model): in … (cached …) out … thoughts … | run: …`;
+  the run's totals and per-call list are stored in `messages.usage` (migration `0003`) and shown after the step count
+  ("· 1.24M tokens · $0.31", breakdown on hover). Cost needs `LLM_PRICE_INPUT`, `LLM_PRICE_OUTPUT` (and optionally
+  `LLM_PRICE_CACHED`) in `.env`, plain numbers with no inline comment. Runs before 2026-11-18 have no usage.
+- **Slide tools** (`src/lib/studio/slides.ts`, `slide-tools.ts`). `outline`, `read_slides` and a batch `slides` tool
+  (insert html / `copy_of` + `count` + `edits`, edit, replace, delete, move, set duration/transition/name), all or
+  nothing per call. The deck file stays an ordinary s2v deck: slides are cut out by exact text ranges and spliced back,
+  everything else byte for byte (a comment before a slide travels with it). A slide's id is its `data-slide-name`
+  (stored in the file; s2v and Hyperframes ignore it; `data-name` and `data-label` are taken by Hyperframes); unnamed
+  slides get `s1, s2…` for the run. `write_file` refuses a deck over 16,000 characters; `write_file`/`edit_file`
+  results on a deck list its slide ids.
+- **No lint tool for the model.** `render` runs the service's lint first and, on errors, returns them without storing
+  a version (no failed-version clutter, no separate lint calls).
+- **Seen images leave the history** (`dropSeenImages()` in `agent.ts`): a tool image is sent once; before the next
+  results go in it becomes a one-line note. The request's own images (current sheet, annotations) stay.
+- **Prompt** (`PREAMBLE`): work slide by slide; name slides; "make a motion video, not a slideshow" (scenes and beats,
+  one keyframe per beat via `copy_of` + edits, lasting elements on the same `data-id`, morphs of 0.4–1 s, holds of
+  0.3–1.5 s, target shape for a 60–90 s explainer); "use the whole toolbox" (draw, stagger/delay, ease, sub-decks,
+  spin, media, camera via a wrapper group).
+- **Motion check** in every render result (`motionCheck()` in `slides.ts`): keyframes, transitions by kind, morph
+  share, neighbours sharing a `data-id`, average hold, which per-element features are used; it calls a deck of 5+
+  keyframes a SLIDESHOW when under half the transitions are morphs or most neighbours share nothing.
+
+### Measured runs
+
+| Project | Setup | Calls | Versions | Cost | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `t72ia5kbei7p` | before everything (7 change requests) | ≈132 | 7 | ≈ $1.79 (owner's ₹150, not logged) | 56 `read_file`, 16 `get_frames`; ≈ 19 calls per version |
+| `dkk89a0ehjwo` | whole-file writes | 13 + 10 | 2 | $0.301 + $0.169 wasted | each fix rewrote the 55–62 KB deck; the second request hit the 32K output cap and was cancelled |
+| `xz0pbj6evraz` | slide tools | 37 | 5 | $0.419 | v1 $0.180; fixes $0.04–0.09 each (output 0.8–8.9K); context grew to 95K |
+| `m5y1oqxasn75` | + no lint, images dropped | 18 | 2 | $0.478 | a rejected `after: "s1"` batch ($0.043, fixed); one cache miss after an image drop ($0.041); the polish replaced all 14 slides ($0.147); a slideshow (0 `data-id`s, 0 morphs) |
+| `eetl01045usi` | + motion prompt, motion check | 36 | 2 | $0.526 | 18 keyframes, 71% morphs, `data-draw` on 67 elements; 174 lint warnings (57 KB) cost ≈ $0.11 |
+| `4c5ela4vgsjm` | Claude Opus over MCP (reference) | – | 1 | not logged | 29 keyframes, 86% morphs, 3 sub-decks, 4 media, 105 draw, 31 stagger/delay, 104 ease: the quality target |
+
+### Open problems
+
+1. **Re-sent context is most of the bill.** In `eetl01045usi` the model wrote ≈50K tokens and read ≈2.76M: 36 calls
+   × a context that grew from 12K to 154K. Opus making a video without the tool, in one pass, used much less (the owner's observation; not measured here).
+   Levers: fewer loop rounds (write, render, fix clear defects only), shorter prompt, compact tool results.
+2. **Diagnostic floods.** `render` (and the old lint) return every warning and the full report: 174 warnings, 57 KB,
+   +46K tokens in one result, then cached in every later call (≈ 22% of that run). Fix: errors in full, warnings
+   grouped by code with a count and a few examples. **Done 2026-11-21** (`src/lib/diagnostics.ts`): errors in full
+   (25 max), warnings one line per code (count, slide ranges, first message), s2v's duplicate `report` text dropped;
+   `lint` (Studio) / `lint_deck` (MCP) take `code` to list one code in full. A synthetic 174-warning flood: ≈56K chars → 0.5K.
+3. **Gemini Flash's judgement.** Without the motion prompt it built slideshows; with it, structure improved but it
+   still skips sub-decks and media, redesigns every slide in a polish round, and changes the heading on every beat of a
+   scene (so the whole slide dims during text crossfades). Far below Opus on the same prompt.
+4. **Layout mistakes it doesn't catch.** `eetl01045usi`: every tree edge 80 px below its nodes, because the CSS made
+   the SVG 640 px tall while its `viewBox` was 480 (centred, `meet`); text spilling out of node circles; labels on
+   nodes. The 400 px sheet tiles hide it and the model never checks a diagram at full size. Proposed: a prompt rule
+   (nodes and connectors in one coordinate system, SVG CSS size = viewBox) and diagram helpers with computed geometry.
+5. **Slow, silent calls.** Gemini answered at ≈ 30 tokens/s on 2026-11-19: a first call took 5 minutes with no bytes
+   received (a tool call arrives whole at the end). No per-call timeout; the UI shows nothing meanwhile.
+6. **Rejected batches waste output.** A whole `slides` batch is refused for one bad id or a missing `op`; the model
+   then resends all of it. Ids are now returned after writes; a missing `op` still costs a resend.
+7. **Possible cache misses after an image drop** (one seen, `m5y1oqxasn75` call 12: 9K of 60K cached). Watch; if it
+   repeats, drop images less often.
+8. **The snapshot format is verbose for models.** Every keyframe repeats the scene (Opus's deck: 61 KB for 29
+   keyframes). Opus without the tool wrote a pycairo program (`draw(t)` per frame, ≈ 20 KB for 30 s, computed layout,
+   ambient motion, sound effects) in one pass, which is why it was far cheaper. **Generators added 2026-11-21**
+   (`src/lib/generator.ts`, "code mode", Python since the same day; a first JS version was replaced): the model writes a
+   Python program (`gen.py`, standard library only) that writes `deck.html` and its other files with plain `open()`.
+   Studio: the `generate` tool runs it, puts every file it creates or changes into the workspace and renders them in one
+   call (`render: false` only checks); the prompt makes it the default for new videos (skeleton in `agent.ts`), and
+   changes go into the generator (then `generate`) or straight into one keyframe (slide tools, then `render`), the
+   model's choice per change. MCP: `render` / `lint_deck` / `patch_render` take `generator: "gen.py"`. Guards, not a hard
+   sandbox: `python3 -I -B`, an empty environment, rlimits (CPU 40 s, 2 GB, 64 MB files), a 30 s wall clock and an
+   audit hook that refuses processes, sockets, ctypes, writes outside the temp folder and reads outside it and Python's
+   own library (tested: `/etc/passwd`, `../`, `/tmp` writes, subprocess, `os.system`, sockets, urllib, ctypes, listing `/`,
+   endless loops). The image installs Debian's `python3`. Not yet measured against a hand-written deck on the same prompt.
+   **Compact generators (2026-11-21).** Run 83 (`5pasbsav93hz`, $0.61) wrote a 53 KB `gen.py` that was a hand-written deck
+   in Python: 23 single-use `build_slide_*` functions (62% of the file), 211 literal tags, a deck only 1.8x the code, and
+   five whole-file rewrites ($0.40 of output). Now the prompt asks for the shortest program at equal quality (write nothing
+   twice, scenes as functions of state, computed algorithm steps, terse code fine, edit_file after the first write and
+   generate in the same turn; 14-line skeleton, 10 keyframes, 7x). Every generate result carries a GENERATOR CHECK: size,
+   keyframes, deck/code ratio, functions that ran exactly once or never (counted with `sys.setprofile` during the run),
+   literal tags. On run 83's file it flags all of that; the skeleton passes.
+9. **Tool-side gaps found on the way** (in `../html-video/docs/gaps.md`): `data-draw="0"` leaves cap stubs,
+   `morph-ancestor-paint` warns once per element per morph, no sound effects, still holds, typing/counters need a
+   sub-deck file.
+
+### Sound (Phase 9, 2026-11-22)
+
+Spec and as-built notes: "Phase 9" in `../html-video/CLAUDE.md`. Here: `src/lib/audio.ts` reads `data-say` / `data-take` /
+`data-sfx` / `data-music` / `data-voice` from the entry deck (same slide numbering as s2v's parse), records takes with
+`/with-timestamps`, sound effects (14 presets, `SFX_PRESETS`, or `prompt: …`) and a music bed (music API, else a looped
+sound-model bed: this account's free plan gets 402 from `/v1/music`), caches everything in the bucket under
+`audio-cache/`, and adds the files plus `audio/manifest.json` to every lint and render (Studio `deckFor`, MCP
+`withAudio`). Results carry one `audio:` line (and s2v's verify line its loudness). `list_voices` in Studio and MCP.
+Checked end to end through the MCP connector (render with a generator, then `patch_render` of one line: only that take
+re-recorded) and Studio's `generate`. Not yet: ElevenLabs credits in the run's cost (only characters in the line); the
+Docker `s2v` image must be rebuilt to get the audio code.
+
+### Proposed next steps (not started)
+
+1. ~~Summarise diagnostics in tool results (problem 2).~~ Done.
+2. Per-call timeout and a "model is writing… 2 m 30 s" indicator (problem 5).
+3. Prompt rules for diagrams and for keeping a scene's heading fixed; worked examples from the best Opus decks in the prompt.
+4. A builder or helper layer with computed geometry (trees, graphs, charts, code listings) that emits deck HTML.
+5. In s2v: fix the draw stubs and the warning flood; consider sound effects, life during holds, built-in micro-animations, delta keyframes.
+6. Keep collecting good Opus runs: they are the examples for step 3 and a fine-tuning set if that is ever wanted.

@@ -84,6 +84,24 @@ services:
       retries: 30
       start_period: 10s
 
+  # Local narration voice (Kokoro-82M on CPU, tts/). Optional: start with `docker compose --profile tts up -d tts`.
+  tts:
+    image: s2v-tts:latest
+    build:
+      context: ./tts
+    profiles: ["tts"]
+    init: true
+    environment:
+      TTS_ONSET_SHIFT_MS: ${TTS_ONSET_SHIFT_MS:-60}
+    ports:
+      - "127.0.0.1:${TTS_PORT:-8880}:8880"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8880/health').status==200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
   web:
     build: .
     depends_on:
@@ -114,6 +132,9 @@ services:
       LLM_PRICE_INPUT: ${LLM_PRICE_INPUT:-}
       LLM_PRICE_CACHED: ${LLM_PRICE_CACHED:-}
       LLM_PRICE_OUTPUT: ${LLM_PRICE_OUTPUT:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-}
     ports:
       - "${WEB_PORT:-3000}:3000"
     healthcheck:
