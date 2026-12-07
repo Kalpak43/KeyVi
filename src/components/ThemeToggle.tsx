@@ -1,17 +1,18 @@
 'use client';
 
 import { MoonIcon, SunIcon } from 'lucide-react';
-import { useTheme } from 'next-themes';
+import { usePreference } from '@ui-sdk/react/preferences';
 import { Button } from '@/components/ui/button';
+import { colorScheme } from '@/lib/color-scheme';
 
 export function ThemeToggle() {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { resolved } = usePreference(colorScheme);
   return (
     <Button
       variant="ghost"
       size="icon"
       aria-label="Toggle theme"
-      onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+      onClick={() => void colorScheme.set(resolved === 'dark' ? 'light' : 'dark')}
     >
       <SunIcon className="hidden dark:block" />
       <MoonIcon className="dark:hidden" />

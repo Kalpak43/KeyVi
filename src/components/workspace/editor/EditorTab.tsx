@@ -5,7 +5,8 @@ import { AlertCircleIcon, BetweenHorizontalStartIcon, FilmIcon, BoxSelectIcon, G
 import type { Timeline, VersionDTO } from '@/lib/studio/types';
 import { api, errMsg } from '@/hooks/api';
 import { Button } from '@/components/ui/button';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { cn } from '@/lib/utils';
+import { Toggle, ToggleGroup } from '@/components/ui/toggle';
 import { timecode } from '@/components/time';
 import { Empty } from '../Empty';
 import { useWorkspace } from '../context';
@@ -153,12 +154,13 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
-        <div className="flex items-center gap-2">
+      <div className="flex h-11 shrink-0 items-stretch justify-between border-b">
+        <div className="flex items-stretch">
         <ToggleGroup
-          variant="outline"
           size="sm"
-          spacing={0}
+          joined
+          className="items-stretch"
+          deselectable={false}
           value={[mode]}
           onValueChange={(vals) => {
             const next = vals[0];
@@ -166,21 +168,21 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
           }}
           aria-label="Selection mode"
         >
-          <ToggleGroupItem value="frame" aria-label="Whole frame"><MaximizeIcon /> Whole frame</ToggleGroupItem>
-          <ToggleGroupItem value="region" aria-label="Region"><BoxSelectIcon /> Region</ToggleGroupItem>
+          <Toggle value="frame" className="h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><MaximizeIcon aria-hidden /> Whole frame</Toggle>
+          <Toggle value="region" className="h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><BoxSelectIcon aria-hidden /> Region</Toggle>
         </ToggleGroup>
         <Button
-          variant={spanMode ? 'secondary' : 'outline'}
+          variant="ghost"
           size="sm"
           aria-pressed={spanMode}
           title="Span mode: drag anywhere on the timeline to select a stretch of time"
           onClick={() => setSpanMode((m) => !m)}
-          className={spanMode ? 'ring-1 ring-primary/40' : undefined}
+          className={cn('h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset', spanMode && 'bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]')}
         >
           <BetweenHorizontalStartIcon /> Span
         </Button>
         </div>
-        <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums" aria-live="off">
+        <div className="flex items-center gap-3 px-4 text-xs text-muted-foreground tabular-nums" aria-live="off">
           <span>
             Frame <b className="font-semibold text-foreground">{frame}</b> / {total - 1}
           </span>
@@ -215,12 +217,13 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
       </div>
 
       <div className="shrink-0 border-t bg-background">
-        <div className="flex items-center justify-between gap-2 px-3 pt-2">
+        <div className="flex h-11 items-stretch justify-between border-b">
           <Transport playing={playing} onToggle={toggle} onStep={step} onSlide={jumpSlide} />
           <ToggleGroup
-            variant="outline"
             size="sm"
-            spacing={0}
+            joined
+            className="items-stretch"
+            deselectable={false}
             value={[view]}
             onValueChange={(vals) => {
               const next = vals[0];
@@ -228,8 +231,8 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
             }}
             aria-label="Timeline view"
           >
-            <ToggleGroupItem value="timeline" aria-label="Timeline"><GanttChartIcon /> Timeline</ToggleGroupItem>
-            <ToggleGroupItem value="slides" aria-label="Keyframes"><LayoutGridIcon /> Keyframes</ToggleGroupItem>
+            <Toggle value="timeline" className="h-full rounded-none border-0 border-l border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><GanttChartIcon aria-hidden /> Timeline</Toggle>
+            <Toggle value="slides" className="h-full rounded-none border-0 border-l border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><LayoutGridIcon aria-hidden /> Keyframes</Toggle>
           </ToggleGroup>
         </div>
         {error ? (

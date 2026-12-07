@@ -6,16 +6,16 @@ import { cn } from '@/lib/utils';
 
 export function SlideStrip({ tl, current, onSeek }: { tl: Timeline; current: number | null; onSeek: (f: number) => void }) {
   return (
-    <ul className="flex gap-2 overflow-x-auto px-3 py-2">
+    <ul className="flex overflow-x-auto">
       {tl.slides.map((s) => (
-        <li key={s.slide} className="shrink-0">
+        <li key={s.slide} className="shrink-0 border-r">
           <button
             type="button"
             onClick={() => onSeek(s.holdStart)}
             aria-current={current === s.slide}
             className={cn(
-              'block w-36 overflow-hidden rounded-lg border text-left outline-none transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring',
-              current === s.slide && 'border-primary ring-2 ring-primary/30',
+              'block w-36 overflow-hidden text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+              current === s.slide && 'bg-accent shadow-[inset_0_-2px_0_var(--primary)]',
             )}
           >
             <div className="relative bg-muted" style={{ aspectRatio: `${tl.width} / ${tl.height}` }}>
@@ -25,7 +25,7 @@ export function SlideStrip({ tl, current, onSeek }: { tl: Timeline; current: num
                 <img src={s.thumbUrl} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
               )}
             </div>
-            <div className="flex items-center justify-between px-2 py-1 text-xs">
+            <div className="flex items-center justify-between border-t px-3 py-1.5 text-xs">
               <span className="font-medium">Keyframe {s.slide}</span>
               <span className="text-muted-foreground">{timecode(s.holdStart, tl.fps).replace(/^00:/, '')}</span>
             </div>

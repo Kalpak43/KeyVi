@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { FolderXIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import type { Annotation } from '@/lib/studio/types';
 import { useProjectState } from '@/hooks/use-project-state';
 import { buttonVariants } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
+import { Resizable, ResizableHandle, ResizablePanel } from '@/components/ui/resizable';
 import { MainArea } from './MainArea';
 import { Sidebar } from './Sidebar';
 import { TAB_IDS, WorkspaceProvider, type Highlight, type TabId, type WorkspaceCtx } from './context';
@@ -113,15 +113,15 @@ export function Workspace({
 
   return (
     <WorkspaceProvider value={ctx}>
-      <ResizablePanelGroup orientation="horizontal" className="h-full">
-        <ResizablePanel defaultSize="30%" minSize="22%" maxSize="50%">
+      <Resizable orientation="horizontal" className="h-full">
+        <ResizablePanel id="sidebar" defaultSize={30} minSize={22} maxSize={50} className="min-w-0">
           <Sidebar />
         </ResizablePanel>
-        <ResizableHandle withHandle />
-        <ResizablePanel defaultSize="70%" minSize="40%">
+        <ResizableHandle withHandle aria-label="Resize the chat" />
+        <ResizablePanel id="main" minSize={40} className="min-w-0">
           <MainArea />
         </ResizablePanel>
-      </ResizablePanelGroup>
+      </Resizable>
     </WorkspaceProvider>
   );
 }

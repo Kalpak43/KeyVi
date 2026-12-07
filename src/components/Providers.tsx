@@ -1,16 +1,14 @@
 'use client';
 
-import { ThemeProvider } from 'next-themes';
-import { Toaster } from '@/components/ui/sonner';
-import { TooltipProvider } from '@/components/ui/tooltip';
+import { Preferences } from '@ui-sdk/react/preferences';
+import { Toaster } from '@/components/ui/toast';
+import { colorScheme } from '@/lib/color-scheme';
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <TooltipProvider delay={300}>
-        {children}
-        <Toaster position="bottom-right" richColors />
-      </TooltipProvider>
-    </ThemeProvider>
+    <Preferences preferences={[colorScheme]} className="contents">
+      {children}
+      <Toaster />
+    </Preferences>
   );
 }

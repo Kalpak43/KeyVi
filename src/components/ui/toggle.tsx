@@ -1,11 +1,16 @@
 "use client"
 
-import { Toggle as TogglePrimitive } from "@base-ui/react/toggle"
+import * as React from "react"
+import {
+  Toggle as TogglePrimitive,
+  ToggleGroup as ToggleGroupPrimitive,
+  ToggleIcon,
+} from "@ui-sdk/react/toggle"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
 const toggleVariants = cva(
-  "group/toggle inline-flex items-center justify-center gap-1 rounded-lg text-sm font-medium whitespace-nowrap transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 aria-pressed:bg-muted data-[state=on]:bg-muted dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/toggle inline-flex items-center justify-center gap-1 rounded-lg text-sm font-medium whitespace-nowrap transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 data-disabled:pointer-events-none data-disabled:opacity-50 data-pressed:bg-muted [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -13,10 +18,9 @@ const toggleVariants = cva(
         outline: "border border-input bg-transparent hover:bg-muted",
       },
       size: {
-        default:
-          "h-8 min-w-8 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        sm: "h-7 min-w-7 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 min-w-9 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        default: "h-8 min-w-8 px-2.5",
+        sm: "h-7 min-w-7 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-9 min-w-9 px-2.5",
       },
     },
     defaultVariants: {
@@ -26,19 +30,56 @@ const toggleVariants = cva(
   }
 )
 
+type ToggleStyle = VariantProps<typeof toggleVariants>
+
+const ToggleGroupContext = React.createContext<ToggleStyle & { joined: boolean }>({
+  variant: "default",
+  size: "default",
+  joined: false,
+})
+
+function ToggleGroup({
+  className,
+  variant,
+  size,
+  joined = false,
+  children,
+  ...props
+}: Omit<React.ComponentProps<typeof ToggleGroupPrimitive<string>>, "className" | "children"> & { children?: React.ReactNode } &
+  ToggleStyle & { className?: string; joined?: boolean }) {
+  return (
+    <ToggleGroupPrimitive<string>
+      data-joined={joined || undefined}
+      className={cn(
+        "group/toggle-group flex w-fit flex-row items-center gap-2 rounded-lg data-joined:gap-0 data-[orientation=vertical]:flex-col data-[orientation=vertical]:items-stretch",
+        className
+      )}
+      {...props}
+    >
+      <ToggleGroupContext.Provider value={{ variant, size, joined }}>{children}</ToggleGroupContext.Provider>
+    </ToggleGroupPrimitive>
+  )
+}
+
 function Toggle({
   className,
-  variant = "default",
-  size = "default",
+  variant,
+  size,
   ...props
-}: TogglePrimitive.Props & VariantProps<typeof toggleVariants>) {
+}: Omit<React.ComponentProps<typeof TogglePrimitive>, "className"> & ToggleStyle & { className?: string }) {
+  const group = React.useContext(ToggleGroupContext)
   return (
     <TogglePrimitive
-      data-slot="toggle"
-      className={cn(toggleVariants({ variant, size, className }))}
+      className={cn(
+        toggleVariants({ variant: group.variant ?? variant, size: group.size ?? size }),
+        group.joined &&
+          "shrink-0 rounded-none px-2 first:rounded-l-lg last:rounded-r-lg focus-visible:z-10 data-[variant=outline]:border-l-0 data-[variant=outline]:first:border-l",
+        className
+      )}
+      data-variant={group.variant ?? variant ?? "default"}
       {...props}
     />
   )
 }
 
-export { Toggle, toggleVariants }
+export { Toggle, ToggleGroup, ToggleIcon, toggleVariants }

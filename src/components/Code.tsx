@@ -41,7 +41,7 @@ export function Code({ code, filename }: { code: string; filename: string }) {
   }
   const lines = splitLines(html);
   return (
-    <pre className="hljs overflow-x-auto rounded-lg border bg-card py-3 font-mono text-[12.5px] leading-5">
+    <pre className="hljs min-h-full overflow-x-auto bg-card py-3 font-mono text-[12.5px] leading-5">
       <code>
         {lines.map((l, i) => (
           <div key={i} className="flex">

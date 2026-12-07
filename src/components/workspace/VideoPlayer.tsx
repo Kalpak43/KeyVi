@@ -90,7 +90,7 @@ export function VideoPlayer({
       ref={root}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className={cn('group/player relative flex min-h-0 flex-col overflow-hidden bg-black outline-none focus-visible:ring-3 focus-visible:ring-ring/50', full ? 'h-screen w-screen' : 'rounded-xl border', className)}
+      className={cn('group/player relative flex min-h-0 flex-col overflow-hidden bg-black outline-none focus-visible:ring-3 focus-visible:ring-ring/50', full ? 'h-screen w-screen' : 'border-b', className)}
     >
       <div
         ref={areaRef}
@@ -143,7 +143,7 @@ export function VideoPlayer({
             min={0}
             max={last}
             step={1}
-            value={[Math.min(frame, last)]}
+            value={Math.min(frame, last)}
             onValueChange={(v) => seek(Array.isArray(v) ? v[0] : v)}
           />
         </div>

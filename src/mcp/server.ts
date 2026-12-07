@@ -35,7 +35,7 @@ import { Workspace } from '@/lib/studio/workspace';
 import * as s2v from '@/lib/s2v';
 import { getObject, internalUrl, publicUrl } from '@/lib/storage';
 
-const INSTRUCTIONS = `This server turns HTML slide decks into MP4 videos with the s2v tool and keeps every version.
+const INSTRUCTIONS = `This server (KeyVi) turns HTML slide decks into MP4 videos with the s2v tool and keeps every version.
 
 Workflow for a chat:
 1. Call get_guide once and read it: it explains what s2v can do and how to write a deck.
@@ -49,9 +49,9 @@ Workflow for a chat:
 9. LOOK at the video before and after editing: call get_contact_sheet (one labelled tile per keyframe by default; mode "range" zooms into a transition frame by frame) before changing an existing project, and check every render's sheet against what was asked.
 10. The user may leave precise edit requests in the web editor (text plus marked frames and regions). Call list_edit_requests when they say so or when continuing a project, apply them, and pass the request ids in resolves_requests of render or patch_render.`;
 
-const PLATFORM_NOTE = `# s2v platform: how to use it from chat
+const PLATFORM_NOTE = `# KeyVi: how to use it from chat
 
-This is the platform around the s2v tool. The guide below describes the tool itself. How you use it here:
+This is KeyVi, the platform around the s2v tool. The guide below describes the tool itself. How you use it here:
 
 - **One project per chat.** Call \`create_project\` once at the start of the chat and pass the returned \`project_id\` to every later call. You cannot see the chat, so keep the id yourself. To continue earlier work in a new chat, use \`list_projects\` and \`get_project\` (it returns the latest sources).
 - **Send the whole deck every time.** The render service is stateless. \`render\` and \`lint_deck\` take every file of the deck (the entry HTML, sub-decks, stylesheets, images) on each call. Text files go as \`encoding: "utf8"\`, binary files as \`"base64"\`. Paths are relative with forward slashes and are the paths the deck refers to. Small assets such as SVG logos can be sent as files.
@@ -285,7 +285,7 @@ function describeVersion(v: Version, projectId: string): string {
 const MAX_INLINE = 200_000;
 
 export function createMcpServer(): McpServer {
-  const server = new McpServer({ name: 's2v-platform', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'keyvi', version: '0.1.0' }, { instructions: INSTRUCTIONS });
 
   // ---------------------------------------------------------------- guide
   const loadGuide = async () => PLATFORM_NOTE + (await s2v.guide());

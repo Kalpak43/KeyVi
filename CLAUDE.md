@@ -1,6 +1,6 @@
-# s2v platform
+# KeyVi
 
-The platform around **s2v**, the tool in `../html-video` that turns an HTML slide deck into an MP4. It stores every render as a version, lets a Claude chat author videos over MCP, and has **Studio**, a web editor where a user prompts, picks frames, regions and spans of the video, and a server-side agent edits the deck and renders a new version.
+**KeyVi** (repo and folder `s2v-platform`) is the platform around **s2v**, the tool in `../html-video` that turns an HTML slide deck into an MP4. It stores every render as a version, lets a Claude chat author videos over MCP, and has **Studio**, a web editor where a user prompts, picks frames, regions and spans of the video, and a server-side agent edits the deck and renders a new version.
 
 Read these before changing things:
 
@@ -64,9 +64,12 @@ There is no test suite. Verify with typecheck, lint and a real pass of the flow 
 
 **UI**
 
-- shadcn here is style `base-nova` on `@base-ui/react`, not Radix. There is no `asChild`: use the `render` prop (`<TooltipTrigger render={<Button />}>`) or `buttonVariants` on a link. Add components with `npx shadcn@latest add <name>`.
+- Components are [UI SDK](https://ui-sdk.dev) (`@ui-sdk/react`, beta, pinned): unstyled parts that `src/components/ui/*` wrap with the app's Tailwind classes, using UI SDK's part names (`TabsTab`, `CollapsiblePanel`, `Menu`, `DialogBackdrop`, `Toggle` in `ToggleGroup`, `Resizable`). Its docs ship in `node_modules/@ui-sdk/react/docs/` (start at `llms.txt`). Import each component from its entry (`@ui-sdk/react/select`), never the root. Style from `data-slot` and state attributes (`data-open`, `data-pressed`, `data-highlighted`, `data-starting-style` / `data-ending-style` for transitions); `data-selected` is present-without-value, so write `data-[selected]:`, not shadcn's `data-selected:`. No `asChild`: use the `render` prop (`<TooltipTrigger render={<Button />}>`) or `buttonVariants` on a link. Popups use the top layer: no portals or z-index juggling. `npx shadcn add` would bring Base UI back; write a new wrapper on UI SDK instead.
+- Menus run items through `onAction(value)` or an item's `onSelect`, not `onClick`. Fields take `onValueChange(value)`. A `Button` or menu item whose handler returns a Promise shows as pending until it settles, so wrap handlers in `void` when that is not wanted.
+- Theme (`src/app/globals.css`): light-mode colours come from the six-colour gold palette (`--gold-900` … `--gold-100`), its shades and tints, or mixes of two of them; dark mode is neutral black and gray (chroma 0) with the golds only as accents (primary, ring, button gradient). Text-safe primary is a deep gold (`--primary`); the bright golds are fills. Primary buttons use the `btn-primary` utility (subtle gradient, lit top edge, layered shadow). Nothing is rounded: radius tokens are 0 and a base rule forces `border-radius: 0`, so `rounded-*` classes do nothing. Shadows (`shadow-xs` … `shadow-2xl`) are layered stacks of `--sh-1..3`: warm ink in light, stronger near-black in dark.
+- Layout is flush: panels, toolbars, inputs, code blocks, lists and grids sit against their pane's edges with no outer padding, margin or inset box around them. Sections are divided by single 1 px borders (`border-b`, `border-r`); grids of cards share borders instead of gaps. Toolbar controls fill the bar's height as cells; the selected cell gets `bg-muted` plus a 2 px gold bottom bar (`shadow-[inset_0_-2px_0_var(--primary)]`), focus rings are `ring-inset`. Padding belongs only inside content (text in a cell, a chat bubble), around 12–16 px.
 - `devIndicators: false` in `next.config.ts` on purpose: the Next dev badge floats over the composer and the editor controls.
-- Icons from `lucide-react`, toasts from `sonner`, theme from `next-themes`.
+- Icons from `lucide-react`, toasts from `toast()` in `@/components/ui/toast` (UI SDK, region in `Providers`), theme from UI SDK's `createColorScheme` (`src/lib/color-scheme.ts`, applied by `Preferences` in `Providers`, saved under the `theme` key; toggle with `colorScheme.set()`). It puts `data-color-scheme` on `<html>`: tokens are `light-dark()` pairs in `:root`, and the `dark:` variant matches Dark, or System when the device is dark. There is no `.dark` class. Do not bring back `next-themes`: its inline script triggers React's "Encountered a script tag" warning.
 
 **Code style**
 

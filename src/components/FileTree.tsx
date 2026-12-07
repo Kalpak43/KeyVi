@@ -25,22 +25,22 @@ function build(paths: string[]): Node {
 function List({ node, selected, onSelect }: { node: Node; selected: string; onSelect: (p: string) => void }) {
   const kids = [...node.children.values()].sort((a, b) => Number(a.file) - Number(b.file) || a.name.localeCompare(b.name));
   return (
-    <ul className="space-y-0.5">
+    <ul>
       {kids.map((k) =>
         k.file ? (
           <li key={k.path}>
             <button
               type="button"
               onClick={() => onSelect(k.path)}
-              className={`block w-full truncate rounded px-2 py-1 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${selected === k.path ? 'bg-accent font-medium text-accent-foreground' : ''}`}
+              className={`block w-full truncate px-3 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === k.path ? 'bg-accent font-medium text-accent-foreground shadow-[inset_2px_0_0_var(--primary)]' : ''}`}
             >
               {k.name}
             </button>
           </li>
         ) : (
           <li key={k.path}>
-            <div className="px-2 py-1 text-sm text-muted-foreground">▾ {k.name}/</div>
-            <div className="ml-3 border-l pl-1">
+            <div className="px-3 py-1.5 text-sm text-muted-foreground">▾ {k.name}/</div>
+            <div className="ml-4 border-l">
               <List node={k} selected={selected} onSelect={onSelect} />
             </div>
           </li>

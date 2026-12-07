@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import type { AgentEvent, MessageDTO, ResolvedAnnotation } from '@/lib/studio/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogTrigger, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -35,7 +35,7 @@ import { Markdown } from '@/components/Markdown';
 import { timecode } from '@/components/time';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { api, errMsg } from '@/hooks/api';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { FrameThumb } from './FrameThumb';
 import { keyframeRange } from './editor/geometry';
 import { useWorkspace } from './context';
@@ -269,11 +269,11 @@ function Steps({ m, steps, count }: { m: MessageDTO; steps: Item[]; count: numbe
   return (
     <Collapsible open={open} onOpenChange={setOverride}>
       <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md py-1 text-left text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        {running ? <Loader2Icon className="size-3.5 shrink-0 animate-spin" /> : <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" />}
+        {running ? <Loader2Icon className="size-3.5 shrink-0 animate-spin" /> : <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />}
         <span className="min-w-0 truncate" role={running ? 'status' : undefined} title={usageLabel(m)?.title}>{label}</span>
-        {running && <ChevronRightIcon className="ml-auto size-3.5 shrink-0 transition-transform group-aria-expanded:rotate-90" />}
+        {running && <ChevronRightIcon className="ml-auto size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />}
       </CollapsibleTrigger>
-      <CollapsibleContent>
+      <CollapsiblePanel>
         <div className="mt-2.5 mb-1 ml-3 border-l border-foreground/20 pl-[22px] pt-px">
           {groups(steps).map((g, gi) => (
             <div key={gi} className={cn(gi > 0 && 'mt-3')}>
@@ -284,7 +284,7 @@ function Steps({ m, steps, count }: { m: MessageDTO; steps: Item[]; count: numbe
             </div>
           ))}
         </div>
-      </CollapsibleContent>
+      </CollapsiblePanel>
     </Collapsible>
   );
 }

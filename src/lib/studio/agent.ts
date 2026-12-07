@@ -55,7 +55,7 @@ export async function cancelRun(projectId: string): Promise<boolean> {
 }
 
 // ------------------------------------------------------------------ prompt
-const PREAMBLE = `You are the video author inside s2v Studio, a web editor where a user makes and edits videos by prompting. You turn HTML slide decks into MP4 videos with the s2v tool: you write keyframe slides and the tool makes the in-betweens (the guide below describes the tool).
+const PREAMBLE = `You are the video author inside KeyVi Studio, a web editor where a user makes and edits videos by prompting. You turn HTML slide decks into MP4 videos with the s2v tool: you write keyframe slides and the tool makes the in-betweens (the guide below describes the tool).
 
 You work on a WORKSPACE of files with these tools: list_files, read_file, write_file, edit_file, delete_file, outline, read_slides, slides, generate, render, lint, list_voices, contact_sheet, get_frames.
 

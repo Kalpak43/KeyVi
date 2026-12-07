@@ -223,7 +223,7 @@ export function TimelineTrack({
                 onClick={() => onSeek(m.frame)}
                 className={cn(
                   'absolute top-1 h-2 min-w-1.5 rounded-full opacity-70 outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  m.kind === 'attached' ? 'bg-primary' : 'bg-amber-500',
+                  m.kind === 'attached' ? 'bg-primary' : 'bg-foreground/45',
                 )}
                 style={{ left: m.frame * ppf, width: (m.toFrame - m.frame + 1) * ppf }}
               />
@@ -237,7 +237,7 @@ export function TimelineTrack({
                 onClick={() => onSeek(m.frame)}
                 className={cn(
                   'absolute top-0.5 size-2.5 -translate-x-1/2 rounded-full outline-none ring-offset-1 focus-visible:ring-2 focus-visible:ring-ring',
-                  m.kind === 'attached' ? 'bg-primary' : 'bg-amber-500',
+                  m.kind === 'attached' ? 'bg-primary' : 'bg-foreground/45',
                 )}
                 style={{ left: (m.frame + 0.5) * ppf }}
               />

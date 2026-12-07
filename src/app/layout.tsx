@@ -8,7 +8,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 const geist = Geist({ subsets: ['latin'], variable: '--font-geist' });
 
 export const metadata: Metadata = {
-  title: 's2v Studio',
+  title: 'KeyVi',
   description: 'Describe a video, edit it frame by frame, and keep every version.',
 };
 

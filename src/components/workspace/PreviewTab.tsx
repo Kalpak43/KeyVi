@@ -24,13 +24,13 @@ function Stat({ label, value }: { label: string; value: string }) {
 function DiagnosticList({ items, title }: { items: Diagnostic[]; title: string }) {
   if (items.length === 0) return null;
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium">
+    <section>
+      <h3 className="border-b bg-muted/40 px-4 py-2 text-sm font-medium">
         {title} <span className="text-muted-foreground">({items.length})</span>
       </h3>
-      <ul className="space-y-1.5">
+      <ul>
         {items.map((d, i) => (
-          <li key={i} className="flex flex-wrap items-baseline gap-x-2 rounded-lg border bg-card px-3 py-2 text-sm">
+          <li key={i} className="flex flex-wrap items-baseline gap-x-2 border-b px-4 py-2 text-sm">
             <Badge variant={d.level === 'error' ? 'destructive' : 'secondary'} className="font-mono">
               {d.code}
             </Badge>
@@ -39,7 +39,7 @@ function DiagnosticList({ items, title }: { items: Diagnostic[]; title: string }
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 
@@ -52,9 +52,9 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
   const warnings = data?.diagnostics.filter((d) => d.level === 'warning') ?? [];
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-5 p-6">
+      <div>
         {v.status === 'failed' && (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="border-0 border-b px-4 py-3">
             <AlertCircleIcon />
             <AlertTitle>Render failed</AlertTitle>
             <AlertDescription>
@@ -63,7 +63,7 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
           </Alert>
         )}
         {v.status === 'rendering' && (
-          <Alert>
+          <Alert className="border-0 border-b px-4 py-3">
             <Loader2Icon className="animate-spin" />
             <AlertTitle>Rendering…</AlertTitle>
             <AlertDescription>This page updates by itself when the render finishes.</AlertDescription>
@@ -82,13 +82,13 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
             timeline={tl}
           />
         ) : v.status === 'rendered' ? (
-          <p className="text-sm text-muted-foreground">No video file for this version.</p>
+          <p className="border-b px-4 py-3 text-sm text-muted-foreground">No video file for this version.</p>
         ) : null}
 
-        {v.note && <p className="text-sm text-muted-foreground">{v.note}</p>}
+        {v.note && <p className="border-b px-4 py-3 text-sm text-muted-foreground">{v.note}</p>}
 
         {r && (
-          <dl className="grid grid-cols-2 gap-4 rounded-xl border bg-card p-4 sm:grid-cols-5">
+          <dl className="grid grid-cols-2 border-b bg-card *:border-r *:px-4 *:py-3 sm:grid-cols-5">
             <Stat label="Size" value={`${r.width}×${r.height}`} />
             <Stat label="Frame rate" value={`${r.fps} fps`} />
             <Stat label="Frames" value={String(r.frames)} />
@@ -97,18 +97,18 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
           </dl>
         )}
 
-        {!data && (v.errors > 0 || v.warnings > 0) && <Skeleton className="h-16 w-full" />}
+        {!data && (v.errors > 0 || v.warnings > 0) && <Skeleton className="h-16 w-full border-b" />}
         {data && (
           <>
             <DiagnosticList items={errors} title="Errors" />
             <DiagnosticList items={warnings} title="Warnings" />
             {v.status === 'failed' && data.report && (
-              <pre className="max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs">{data.report}</pre>
+              <pre className="max-h-64 overflow-auto border-b bg-muted/50 px-4 py-3 font-mono text-xs">{data.report}</pre>
             )}
           </>
         )}
         {v.warnings > 0 && !data && (
-          <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <p className="flex items-center gap-1.5 border-b px-4 py-3 text-sm text-muted-foreground">
             <AlertTriangleIcon className="size-4" /> {v.warnings} warning{v.warnings === 1 ? '' : 's'}
           </p>
         )}

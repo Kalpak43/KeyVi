@@ -1,6 +1,6 @@
-# s2v platform
+# KeyVi
 
-The platform around [s2v](../html-video), the tool that turns an HTML slide deck into an MP4.
+KeyVi is the platform around [s2v](../html-video), the tool that turns an HTML slide deck into an MP4.
 
 - **Two ways to author.** (1) Connect this app to Claude as an **MCP server** and ask for a video in a chat: Claude reads the s2v guide, writes the deck, sends it over MCP and gets back links and a contact-sheet image. (2) **Studio**, the web editor: describe the video in a prompt box, watch an agent build it, then edit it precisely by prompting, with frames and dragged regions as annotations. Both work on the same projects and versions.
 - **Every render is a new version.** Sources, assets, plan, lint report, video and contact sheet are stored per version. Nothing is overwritten. A failed render is stored too.
@@ -200,10 +200,10 @@ See `.env.example`.
 | `sharp` | Annotation images (outlined frame, crops), contact sheets (labels, grid), `get_frames` regions |
 | `highlight.js` | Syntax highlighting of sources and plan (core + 4 languages) |
 | `tailwindcss`, `@tailwindcss/postcss` (dev), `tw-animate-css`, `class-variance-authority` | Styling |
-| `shadcn` (style `base-nova`), `@base-ui/react` | The UI components in `src/components/ui/` (Base UI primitives, not Radix) |
-| `lucide-react`, `sonner`, `next-themes` | Icons, toasts, light and dark theme |
+| `@ui-sdk/react`, `@ui-sdk/core` (beta) | Behaviour of the UI components in `src/components/ui/` (unstyled [UI SDK](https://ui-sdk.dev) parts, styled there with Tailwind), toasts included |
+| `shadcn` | Only its `tailwind.css` (state variants such as `data-open:`) |
+| `lucide-react` | Icons (light/dark theme is UI SDK's `createColorScheme`) |
 | `react-markdown`, `remark-gfm` | The model's messages in the conversation |
-| `react-resizable-panels` | The resizable sidebar / video split |
 | `tsx` (dev) | Runs the smoke script and migrations from TypeScript |
 | `typescript`, `eslint`, `eslint-config-next`, `@types/*` (dev) | Types and lint |
 

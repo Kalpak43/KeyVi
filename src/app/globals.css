@@ -1,42 +1,84 @@
+@import "@ui-sdk/core/layer.css";
 @import 'tailwindcss';
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark {
+  &:where([data-color-scheme="dark"], [data-color-scheme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-color-scheme="system"], [data-color-scheme="system"] *) {
+      @slot;
+    }
+  }
+}
 
 :root {
-  --card: oklch(1 0 0);
-  --muted: oklch(0.967 0.003 265);
-  --accent: oklch(0.955 0.012 275);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.511 0.23 277);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.62 0.16 277);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  color-scheme: light dark;
+  /* The palette. Light tokens are these, their shades and tints, or mixes; dark mode is neutral black and gray with these golds as accents. */
+  --gold-900: #cd8b09;
+  --gold-700: #e9a413;
+  --gold-500: #fcc724;
+  --gold-300: #fef36c;
+  --gold-200: #fdfead;
+  --gold-100: #fdfbd5;
+
+  --background: light-dark(oklch(0.99 0.012 100), oklch(0.145 0 0));
+  --foreground: light-dark(oklch(0.24 0.045 70), oklch(0.97 0 0));
+  --card: light-dark(oklch(0.997 0.006 100), oklch(0.18 0 0));
+  --card-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.97 0 0));
+  --popover: light-dark(oklch(0.997 0.006 100), oklch(0.2 0 0));
+  --popover-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.97 0 0));
+  --primary: light-dark(oklch(0.52 0.11 68), var(--gold-500));
+  --primary-foreground: light-dark(oklch(0.99 0.012 100), oklch(0.17 0 0));
+  --secondary: light-dark(oklch(0.955 0.045 98), oklch(0.25 0 0));
+  --secondary-foreground: light-dark(oklch(0.3 0.05 70), oklch(0.97 0 0));
+  --muted: light-dark(oklch(0.965 0.032 100), oklch(0.22 0 0));
+  --muted-foreground: light-dark(oklch(0.48 0.05 72), oklch(0.72 0 0));
+  --accent: light-dark(oklch(0.945 0.07 98), oklch(0.27 0 0));
+  --accent-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.98 0 0));
+  --destructive: light-dark(oklch(0.56 0.2 30), oklch(0.704 0.191 22.216));
+  --border: light-dark(oklch(0.88 0.045 85), oklch(1 0 0 / 10%));
+  --input: light-dark(oklch(0.85 0.055 82), oklch(1 0 0 / 16%));
+  --ring: var(--gold-700);
+  --chart-1: var(--gold-900);
+  --chart-2: var(--gold-700);
+  --chart-3: var(--gold-500);
+  --chart-4: var(--gold-300);
+  --chart-5: var(--gold-200);
+  --radius: 0;
+  --sidebar: light-dark(oklch(0.975 0.025 100), oklch(0.165 0 0));
+  --sidebar-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.97 0 0));
+  --sidebar-primary: light-dark(oklch(0.52 0.11 68), var(--gold-500));
+  --sidebar-primary-foreground: light-dark(oklch(0.99 0.012 100), oklch(0.17 0 0));
+  --sidebar-accent: light-dark(oklch(0.945 0.07 98), oklch(0.27 0 0));
+  --sidebar-accent-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.98 0 0));
+  --sidebar-border: light-dark(oklch(0.88 0.045 85), oklch(1 0 0 / 10%));
+  --sidebar-ring: var(--gold-700);
+
+  /* Shadows: warm ink in light, black and stronger in dark. */
+  --sh-1: light-dark(color-mix(in oklch, oklch(0.32 0.07 65) 5%, transparent), color-mix(in oklch, oklch(0 0 0) 16%, transparent));
+  --sh-2: light-dark(color-mix(in oklch, oklch(0.32 0.07 65) 7%, transparent), color-mix(in oklch, oklch(0 0 0) 22%, transparent));
+  --sh-3: light-dark(color-mix(in oklch, oklch(0.32 0.07 65) 9%, transparent), color-mix(in oklch, oklch(0 0 0) 29%, transparent));
+
+  /* Primary buttons: a subtle top-to-bottom gradient with a lit top edge. */
+  --btn-from: light-dark(var(--gold-500), color-mix(in oklch, var(--gold-500) 85%, var(--gold-300)));
+  --btn-to: light-dark(color-mix(in oklch, var(--gold-500) 35%, var(--gold-700)), color-mix(in oklch, var(--gold-500) 30%, var(--gold-700)));
+  --btn-hover-from: light-dark(color-mix(in oklch, var(--gold-500) 75%, var(--gold-300)), color-mix(in oklch, var(--gold-500) 60%, var(--gold-300)));
+  --btn-hover-to: light-dark(var(--gold-500), color-mix(in oklch, var(--gold-500) 70%, var(--gold-700)));
+  --btn-edge: light-dark(color-mix(in oklch, var(--gold-900) 70%, transparent), color-mix(in oklch, var(--gold-900) 80%, black));
+  --btn-highlight: light-dark(color-mix(in oklch, var(--gold-200) 85%, transparent), color-mix(in oklch, var(--gold-200) 60%, transparent));
+  --btn-foreground: light-dark(oklch(0.24 0.045 70), oklch(0.17 0 0));
+  --btn-glow: light-dark(color-mix(in oklch, var(--gold-900) 28%, transparent), color-mix(in oklch, var(--gold-700) 22%, transparent));
+}
+
+:root[data-color-scheme="light"] {
+  color-scheme: light;
+}
+
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -74,63 +116,63 @@
   --color-card-foreground: var(--card-foreground);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --radius-3xl: 0;
+  --radius-4xl: 0;
+  --shadow-2xs: 0 1px 0 var(--sh-1);
+  --shadow-xs: 0 1px 0 var(--sh-1), 0 1px 2px var(--sh-2);
+  --shadow-sm: 0 1px 1px var(--sh-1), 0 2px 3px var(--sh-1), 0 4px 8px -2px var(--sh-2);
+  --shadow: 0 1px 1px var(--sh-1), 0 2px 3px var(--sh-1), 0 4px 8px -2px var(--sh-2);
+  --shadow-md: 0 1px 1px var(--sh-1), 0 2px 4px var(--sh-1), 0 6px 12px -3px var(--sh-2), 0 12px 24px -8px var(--sh-3);
+  --shadow-lg: 0 1px 1px var(--sh-1), 0 3px 6px var(--sh-1), 0 10px 20px -5px var(--sh-2), 0 24px 48px -12px var(--sh-3);
+  --shadow-xl: 0 1px 1px var(--sh-1), 0 4px 8px var(--sh-1), 0 16px 32px -8px var(--sh-2), 0 40px 72px -20px var(--sh-3);
+  --shadow-2xl: 0 2px 2px var(--sh-1), 0 8px 16px var(--sh-2), 0 28px 56px -12px var(--sh-3), 0 64px 120px -30px var(--sh-3);
 }
 
 /* highlight.js, a small theme built from the page colours */
 .hljs { color: var(--foreground); }
 .hljs-comment, .hljs-quote { color: #8a94a8; font-style: italic; }
-.hljs-tag, .hljs-name, .hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #b4469b; }
-.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-selector-class, .hljs-selector-id { color: #2f7de1; }
-.hljs-string, .hljs-number, .hljs-literal, .hljs-meta .hljs-string { color: #1f9d6b; }
-.hljs-title, .hljs-section, .hljs-function { color: #c2761a; }
+.hljs-tag, .hljs-name, .hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: light-dark(#b4469b, #f08ad6); }
+.hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-selector-class, .hljs-selector-id { color: light-dark(#2f7de1, #7db4ff); }
+.hljs-string, .hljs-number, .hljs-literal, .hljs-meta .hljs-string { color: light-dark(#1f9d6b, #5fd8a4); }
+.hljs-title, .hljs-section, .hljs-function { color: light-dark(#c2761a, #f0b35a); }
 .hljs-meta { color: #8a94a8; }
-.dark .hljs-tag, .dark .hljs-name, .dark .hljs-keyword, .dark .hljs-selector-tag, .dark .hljs-built_in { color: #f08ad6; }
-.dark .hljs-attr, .dark .hljs-attribute, .dark .hljs-property, .dark .hljs-variable, .dark .hljs-selector-class, .dark .hljs-selector-id { color: #7db4ff; }
-.dark .hljs-string, .dark .hljs-number, .dark .hljs-literal { color: #5fd8a4; }
-.dark .hljs-title, .dark .hljs-section, .dark .hljs-function { color: #f0b35a; }
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.68 0.18 277);
-  --primary-foreground: oklch(0.145 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.3 0.04 277);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.6 0.15 277);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+
+
+@utility btn-primary {
+  color: var(--btn-foreground);
+  border-color: var(--btn-edge);
+  background-image: linear-gradient(180deg, var(--btn-from), var(--btn-to));
+  box-shadow:
+    inset 0 1px 0 var(--btn-highlight),
+    inset 0 -1px 0 color-mix(in oklch, var(--gold-900) 30%, transparent),
+    0 1px 1px var(--sh-1),
+    0 2px 4px var(--sh-2),
+    0 6px 14px -4px var(--btn-glow);
+  &:hover {
+    background-image: linear-gradient(180deg, var(--btn-hover-from), var(--btn-hover-to));
+  }
+  &:active {
+    background-image: linear-gradient(180deg, var(--btn-to), var(--btn-from));
+    box-shadow:
+      inset 0 1px 2px color-mix(in oklch, var(--gold-900) 35%, transparent),
+      0 1px 1px var(--sh-1);
+  }
 }
 
 @layer base {
+  *, *::before, *::after, *::backdrop {
+    border-radius: 0 !important;
+  }
+  ::file-selector-button {
+    border-radius: 0 !important;
+  }
   * {
     @apply border-border outline-ring/50;
   }

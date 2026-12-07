@@ -25,7 +25,7 @@ export function Transport({
   onSlide: (dir: -1 | 1) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 px-2">
       <Tip label="Previous keyframe">
         <Button variant="ghost" size="icon-sm" aria-label="Previous keyframe" onClick={() => onSlide(-1)}>
           <SkipBackIcon />

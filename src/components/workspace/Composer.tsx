@@ -2,10 +2,10 @@
 
 import { useRef, useState } from 'react';
 import { BetweenHorizontalStartIcon, ChevronDownIcon, ListPlusIcon, Loader2Icon, PaperclipIcon, PlayIcon, SendIcon, SquareIcon, XIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/hooks/api';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { useFileDrop } from '@/components/FileChips';
@@ -93,16 +93,16 @@ export function Composer() {
   };
 
   return (
-    <div {...drop.props} className={cn('shrink-0 border-t p-3', drop.over && 'bg-primary/5')}>
+    <div {...drop.props} className={cn('shrink-0 border-t bg-card', drop.over && 'bg-primary/5')}>
       {!agent.available && (
-        <p className="mb-2 text-xs leading-snug text-muted-foreground">
+        <p className="border-b px-3 py-2 text-xs leading-snug text-muted-foreground">
           In-app generation needs a model API key on the server (<code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> or{' '}
           <code>OPENAI_API_KEY</code>). Until then, requests are saved for a connected Claude chat, which picks them up with{' '}
           <code>list_edit_requests</code>.
         </p>
       )}
       {!running && waiting > 0 && agent.available && (
-        <div className="mb-2 flex items-center gap-2 rounded-lg border bg-muted/50 px-3 py-1.5 text-xs">
+        <div className="flex items-center gap-2 border-b bg-muted/50 px-3 py-1.5 text-xs">
           <span className="text-muted-foreground">
             Queue paused · {waiting} waiting
           </span>
@@ -121,9 +121,9 @@ export function Composer() {
           </Button>
         </div>
       )}
-      <div className="rounded-xl border bg-card focus-within:ring-3 focus-within:ring-ring/30">
+      <div className="focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
         {annotations.length > 0 && (
-          <ul className="flex flex-wrap gap-1.5 p-2 pb-0">
+          <ul className="flex flex-wrap gap-1.5 px-4 pt-3">
             {annotations.map((a, i) => (
               <li key={i} className="flex items-center gap-1.5 rounded-lg border bg-muted/50 py-0.5 pr-1 pl-0.5 text-xs">
                 <FrameThumb projectId={projectId} version={a.version} frame={a.frame} region={a.region} className="size-7" />
@@ -149,15 +149,15 @@ export function Composer() {
         )}
         <Textarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onValueChange={setText}
           onKeyDown={onKey}
           rows={3}
           disabled={disabled}
           placeholder={running ? 'Add a change while it works…' : annotations.length ? 'What should change here?' : 'Describe a change…'}
           aria-label="Message"
-          className="min-h-16 resize-none border-0 bg-transparent px-3 py-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
+          className="min-h-16 resize-none border-0 bg-transparent px-4 pt-3 pb-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
-        <div className="flex items-center gap-1 px-2 pt-1 pb-2">
+        <div className="flex items-center gap-1 px-3 pt-1 pb-3">
           <input
             ref={input}
             type="file"
@@ -188,7 +188,7 @@ export function Composer() {
                       aria-label="Stop"
                       className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
                       onClick={() =>
-                        void api
+                        api
                           .cancel(projectId)
                           .then(refresh)
                           .catch((e: unknown) => toast.error(errMsg(e)))
@@ -212,19 +212,19 @@ export function Composer() {
                   {agent.available ? (running ? 'Queue' : 'Send') : 'Save for Claude chat'}
                 </Button>
                 {agent.available && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
+                  <Menu onAction={(value) => void (value === 'now' ? send('studio', 'now') : send('mcp'))}>
+                    <MenuTrigger
                       aria-label="More send options"
                       disabled={!text.trim() || busy}
                       className={buttonVariants({ size: 'sm', className: 'rounded-l-none border-l border-l-primary-foreground/30 px-1.5' })}
                     >
                       <ChevronDownIcon />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-64">
-                      {running && <DropdownMenuItem onClick={() => void send('studio', 'now')}>Send now — add to the current run (Alt+Enter)</DropdownMenuItem>}
-                      <DropdownMenuItem onClick={() => void send('mcp')}>Send to Claude chat (MCP)</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                    </MenuTrigger>
+                    <MenuContent align="end" className="w-64">
+                      {running && <MenuItem value="now">Send now — add to the current run (Alt+Enter)</MenuItem>}
+                      <MenuItem value="mcp">Send to Claude chat (MCP)</MenuItem>
+                    </MenuContent>
+                  </Menu>
                 )}
               </div>
             )}

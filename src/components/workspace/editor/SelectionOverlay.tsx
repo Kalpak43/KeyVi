@@ -124,7 +124,7 @@ export function SelectionOverlay({
 
       {highlight !== undefined && (
         <div
-          className="pointer-events-none absolute border-2 border-dashed border-amber-400 bg-amber-400/10"
+          className="pointer-events-none absolute border-2 border-dashed border-foreground/70 bg-foreground/10"
           style={highlight ? pct(highlight) : { inset: 0 }}
         />
       )}

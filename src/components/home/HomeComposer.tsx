@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowUpIcon, Loader2Icon, PaperclipIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/hooks/api';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -53,13 +53,9 @@ export function HomeComposer() {
     >
       <Textarea
         value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void submit();
-          }
-        }}
+        onValueChange={setPrompt}
+        submitShortcut="mod+enter"
+        onSubmit={() => void submit()}
         placeholder="Describe the video you want…"
         aria-label="Describe the video you want"
         rows={4}

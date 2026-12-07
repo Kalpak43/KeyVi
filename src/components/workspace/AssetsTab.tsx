@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { ImageIcon, Loader2Icon, Trash2Icon, UploadIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import type { VersionDTO } from '@/lib/studio/types';
 import { api, errMsg } from '@/hooks/api';
 import { fmtSize } from '@/lib/format';
@@ -28,7 +28,7 @@ interface Item {
 
 function Tile({ item, fontIndex }: { item: Item; fontIndex: number }) {
   return (
-    <li className="overflow-hidden rounded-xl border bg-card">
+    <li className="overflow-hidden border-r border-b bg-card">
       <div className="flex h-32 items-center justify-center overflow-hidden border-b bg-muted/50 p-3">
         {IMAGE.test(item.path) ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -42,7 +42,7 @@ function Tile({ item, fontIndex }: { item: Item; fontIndex: number }) {
           <span className="text-xs text-muted-foreground">{item.contentType}</span>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2 p-3 text-sm">
+      <div className="flex items-center justify-between gap-2 px-4 py-3 text-sm">
         <div className="min-w-0">
           <p className="truncate font-mono text-xs" title={item.path}>
             {item.path}
@@ -102,7 +102,7 @@ export function AssetsTab({ v }: { v: VersionDTO }) {
   const fonts = [...uploads, ...versionAssets].filter((i) => FONT.test(i.path));
 
   const grid = (items: Item[]) => (
-    <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <ul className="grid sm:grid-cols-2 xl:grid-cols-3">
       {items.map((i) => (
         <Tile key={i.key} item={i} fontIndex={fonts.indexOf(i)} />
       ))}
@@ -114,9 +114,9 @@ export function AssetsTab({ v }: { v: VersionDTO }) {
       {fonts.length > 0 && (
         <style>{fonts.map((f, i) => `@font-face{font-family:"asset-font-${i}";src:url("${f.url}");font-display:swap}`).join('\n')}</style>
       )}
-      <div className="mx-auto max-w-5xl space-y-8 p-6">
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
+      <div>
+        <section>
+          <div className="flex items-center justify-between gap-3 border-b bg-muted/40 px-4 py-3">
             <div>
               <h3 className="text-sm font-semibold">Your uploads</h3>
               <p className="text-xs text-muted-foreground">Shared by every version of this project. Drop files anywhere here.</p>
@@ -136,13 +136,13 @@ export function AssetsTab({ v }: { v: VersionDTO }) {
             </Button>
           </div>
           {uploads.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">No uploads yet.</div>
+            <div className="border-b px-4 py-6 text-center text-sm text-muted-foreground">No uploads yet.</div>
           ) : (
             grid(uploads)
           )}
         </section>
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold">In v{v.number}</h3>
+        <section>
+          <h3 className="border-b bg-muted/40 px-4 py-3 text-sm font-semibold">In v{v.number}</h3>
           {loading ? (
             <Skeleton className="h-40" />
           ) : versionAssets.length === 0 ? (

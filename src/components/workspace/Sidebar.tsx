@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { CheckIcon, CopyIcon, ExternalLinkIcon, LinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/hooks/api';
 import { OriginBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Input } from '@/components/ui/input';
 import { Composer } from './Composer';
 import { Messages } from './Messages';
@@ -36,7 +36,7 @@ function ChatLinkDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           <DialogTitle>Chat link</DialogTitle>
           <DialogDescription>The Claude chat that works on this project. Requests saved for Claude are picked up there.</DialogDescription>
         </DialogHeader>
-        <Input type="url" value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://claude.ai/chat/…" aria-label="Chat link" />
+        <Input type="url" value={value} onValueChange={setValue} placeholder="https://claude.ai/chat/…" aria-label="Chat link" />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
@@ -76,7 +76,7 @@ function Title() {
       <Input
         ref={input}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onValueChange={setDraft}
         onBlur={() => void commit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') void commit();
@@ -117,16 +117,17 @@ function Header() {
             <ExternalLinkIcon className="size-4" />
           </a>
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Project menu" />}>
+        <Menu>
+          <MenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Project menu" />}>
             <MoreHorizontalIcon />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuItem onClick={() => setDialog(true)}>
+          </MenuTrigger>
+          <MenuContent align="end" className="w-52">
+            <MenuItem onSelect={() => setDialog(true)}>
               <LinkIcon /> {chat ? 'Edit chat link…' : 'Add chat link…'}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
+            </MenuItem>
+            <MenuItem
+              closeOnSelect={false}
+              onSelect={() => {
                 void navigator.clipboard.writeText(projectId).then(() => {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
@@ -134,9 +135,9 @@ function Header() {
               }}
             >
               {copied ? <CheckIcon /> : <CopyIcon />} {copied ? 'Copied' : 'Copy project id'}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </MenuItem>
+          </MenuContent>
+        </Menu>
       </div>
       {dialog && <ChatLinkDialog open onOpenChange={setDialog} />}
     </div>

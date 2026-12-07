@@ -1,6 +1,6 @@
 # Studio
 
-Studio is the web editor of the s2v platform. A user describes a video in a prompt box, an agent on the server writes the deck and renders it, and the user then edits the result by prompting: they pick a frame, a region of a frame or a stretch of time in the video, attach it to a message and say what to change. Every render is a new immutable version.
+Studio is the web editor of KeyVi. A user describes a video in a prompt box, an agent on the server writes the deck and renders it, and the user then edits the result by prompting: they pick a frame, a region of a frame or a stretch of time in the video, attach it to a message and say what to change. Every render is a new immutable version.
 
 This file is the spec of what is built. The code is the final truth. The other docs:
 

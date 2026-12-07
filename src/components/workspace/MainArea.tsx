@@ -3,7 +3,7 @@
 import { CropIcon, DownloadIcon, FileCodeIcon, ImagesIcon, ListTreeIcon, MonitorPlayIcon } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs';
 import { AssetsTab } from './AssetsTab';
 import { EditorTab } from './editor/EditorTab';
 import { GeneratingState } from './GeneratingState';
@@ -39,10 +39,7 @@ function VersionLabel({ number, status, note }: { number: number; status: string
 export function MainArea() {
   const { state, version, selectVersion, tab, setTab } = useWorkspace();
   const current = state.versions.find((v) => v.number === version);
-  const items = state.versions.map((v) => ({
-    value: v.number,
-    label: <VersionLabel number={v.number} status={v.status} note={v.note} />,
-  }));
+  const items = state.versions.map((v) => ({ value: String(v.number), label: `v${v.number}` }));
 
   if (state.versions.length === 0) {
     return <GeneratingState />;
@@ -50,30 +47,30 @@ export function MainArea() {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-        <Select value={version} items={items} onValueChange={(v) => typeof v === 'number' && selectVersion(v)}>
-          <SelectTrigger size="sm" aria-label="Version" className="w-auto min-w-0 shrink-0">
-            <SelectValue />
+      <div className="flex h-12 shrink-0 items-stretch border-b">
+        <Select value={version == null ? null : String(version)} items={items} onValueChange={(v) => v && selectVersion(Number(v))}>
+          <SelectTrigger aria-label="Version" className="w-auto min-w-0 shrink-0 border-0 border-r border-border px-4 hover:bg-muted focus-visible:ring-inset data-[size=default]:h-full dark:bg-transparent dark:hover:bg-muted">
+            {current ? <VersionLabel number={current.number} status={current.status} note={current.note} /> : <SelectValue />}
           </SelectTrigger>
           <SelectContent className="w-auto min-w-0">
             {state.versions.map((v) => (
-              <SelectItem key={v.number} value={v.number} title={v.note ?? undefined}>
+              <SelectItem key={v.number} value={String(v.number)} label={`v${v.number}`} title={v.note ?? undefined}>
                 <VersionLabel number={v.number} status={v.status} note={v.note} />
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <Tabs value={tab} onValueChange={(t) => setTab(t as TabId)} className="min-w-0">
-          <TabsList className="h-9 p-1">
-            <TabsTrigger value="preview" className="px-3 text-sm">
+        <Tabs value={tab} onValueChange={(t) => setTab(t as TabId)} className="min-w-0 data-[orientation=horizontal]:flex-row">
+          <TabsList aria-label="View" className="bg-transparent p-0 data-[orientation=horizontal]:h-full">
+            <TabsTab value="preview" className="h-full border-0 border-r border-border px-4 text-sm focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted">
               <MonitorPlayIcon /> Preview
-            </TabsTrigger>
-            <TabsTrigger value="editor" className="px-3 text-sm">
+            </TabsTab>
+            <TabsTab value="editor" className="h-full border-0 border-r border-border px-4 text-sm focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted">
               <CropIcon /> Editor
-            </TabsTrigger>
+            </TabsTab>
           </TabsList>
         </Tabs>
-        <div className="ml-auto flex items-center gap-1" role="group" aria-label="Project files and details">
+        <div className="ml-auto flex items-stretch" role="group" aria-label="Project files and details">
           {SECONDARY.map((t) => (
             <Tooltip key={t.id}>
               <TooltipTrigger
@@ -83,7 +80,7 @@ export function MainArea() {
                     size="sm"
                     aria-pressed={tab === t.id}
                     aria-label={t.label}
-                    className={cn('text-muted-foreground', tab === t.id && 'text-foreground')}
+                    className={cn('h-full rounded-none border-0 shadow-none focus-visible:ring-inset border-l border-border px-3 text-muted-foreground', tab === t.id && 'bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]')}
                     onClick={() => setTab(t.id)}
                   >
                     {t.icon}
@@ -94,7 +91,6 @@ export function MainArea() {
               <TooltipContent>{t.label}</TooltipContent>
             </Tooltip>
           ))}
-          <span className="mx-1 h-5 w-px bg-border" aria-hidden />
           {current?.videoUrl ? (
             <a
               href={current.videoUrl}
@@ -103,12 +99,12 @@ export function MainArea() {
               rel="noreferrer"
               aria-label="Download video"
               title="Download video"
-              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-full rounded-none border-0 shadow-none focus-visible:ring-inset border-l px-4' })}
             >
               <DownloadIcon /> <span className="hidden 2xl:inline">Download</span>
             </a>
           ) : (
-            <Button variant="outline" size="sm" disabled aria-label="Download video">
+            <Button variant="outline" size="sm" disabled aria-label="Download video" className="h-full rounded-none border-0 shadow-none focus-visible:ring-inset border-l px-4">
               <DownloadIcon /> <span className="hidden 2xl:inline">Download</span>
             </Button>
           )}
