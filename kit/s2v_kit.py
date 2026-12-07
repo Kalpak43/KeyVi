@@ -33,7 +33,47 @@ FORMATS = {
                   sizes=dict(hero=220, head=104, title=80, body=50, label=34, small=30), min=30),
     "long": dict(w=1920, h=1080, safe=(120, 90, 1800, 950), morph=0.7, move=0.4,
                  sizes=dict(hero=260, head=120, title=88, body=56, label=36, small=32), min=32),
+    "square": dict(w=1080, h=1080, safe=(80, 80, 1000, 1000), morph=0.6, move=0.4,
+                   sizes=dict(hero=200, head=96, title=76, body=48, label=34, small=30), min=30),
 }
+ROLES = ("bg", "surface", "raised", "border", "text", "soft", "muted", "primary", "secondary", "accent", "label", "bad",
+         "on_primary")
+DEFAULT_FONTS = dict(heading="Space Grotesk", body="Space Grotesk", mono="JetBrains Mono", hand="Handlee")
+NEW_SCREEN = ("build", "cut", "build", "move")   # how a new screen arrives, cycled (build = old clears, new rises in)
+
+
+def _format(format):
+    """A named format or (width, height): safe area and type sizes scaled from the nearest named one."""
+    if isinstance(format, str):
+        if format not in FORMATS:
+            raise KitError("format must be one of %s, or (width, height)" % ", ".join(FORMATS))
+        return dict(FORMATS[format])
+    w, h = int(format[0]), int(format[1])
+    if w % 2 or h % 2 or not (16 <= w <= 8192 and 16 <= h <= 8192):
+        raise KitError("a custom format needs even sides from 16 to 8192")
+    base = FORMATS["short" if h > w * 1.2 else "long" if w > h * 1.2 else "square"]
+    k = min(w, h) / min(base["w"], base["h"])
+    sx, sy = w / base["w"], h / base["h"]
+    x0, y0, x1, y1 = base["safe"]
+    return dict(base, w=w, h=h, safe=(round(x0 * sx), round(y0 * sy), round(x1 * sx), round(y1 * sy)),
+                sizes={n: max(12, round(v * k)) for n, v in base["sizes"].items()}, min=max(12, round(base["min"] * k)))
+
+
+def _theme(theme):
+    """A theme name, or a dict of colour roles (any subset; "base" picks the theme the rest comes from)."""
+    if isinstance(theme, str):
+        if theme not in THEMES:
+            raise KitError("theme must be one of %s, or a dict of colours" % ", ".join(THEMES))
+        return dict(THEMES[theme]), theme
+    t = dict(theme)
+    base = t.pop("base", "dark")
+    bad = [k for k in t if k not in ROLES and k != "logo"]
+    if bad:
+        raise KitError("unknown theme roles %s; roles are %s" % (", ".join(bad), ", ".join(ROLES)))
+    th = dict(THEMES[base], **t)
+    if "logo" not in t:   # the logo follows the palette
+        th["logo"] = dict(tile=th["raised"], chevron=th["secondary"], dash=th["primary"], bench=th["soft"])
+    return th, "custom"
 MUSIC = {"curious": "curious pulse", "calm": "calm pulse"}   # beds in the platform's royalty-free library
 FONTS = [{"family": "Space Grotesk", "weights": [500, 700]}, {"family": "JetBrains Mono", "weights": [500]}]
 
@@ -81,16 +121,26 @@ class KitError(Exception):
 # ------------------------------------------------------------------ building blocks (each returns an element dict)
 
 def text(id, s, x, y, size="body", color="text", w=None, align="left", weight=700, mono=False, effect=None,
-         params=None, o=1, hand=False):
-    """Text. Mark accent words with *stars*. size: hero|head|title|body|label|small or px. color: a theme role.
-    w: wrap width (default: to the safe area's right edge). effect: a library effect such as "typing" (this beat only)."""
+         params=None, o=1, hand=False, font=None, cls=None):
+    """Text. Mark accent words with *stars*. size: hero|head|title|body|label|small or px. color: a theme role or any
+    CSS colour. w: wrap width (default: to the safe area's right edge). effect: a library effect such as "typing" (this
+    beat only). font: a font family for this text only (add it to fonts); cls: CSS classes from Video(css=...)."""
     return dict(t="text", id=id, s=s, x=x, y=y, size=size, color=color, w=w, align=align, weight=weight, mono=mono,
-                effect=effect, params=params, o=o, hand=hand or effect == "handwriting")
+                effect=effect, params=params, o=o, hand=hand or effect == "handwriting", font=font, cls=cls)
 
 
-def box(id, x, y, w, h, fill="surface", line="border", radius=20, o=1):
-    """A panel, card, block or bar. fill/line: theme roles or None."""
-    return dict(t="box", id=id, x=x, y=y, w=w, h=h, fill=fill, line=line, radius=radius, o=o)
+def box(id, x, y, w, h, fill="surface", line="border", radius=None, o=1, cls=None):
+    """A panel, card, block or bar. fill/line: theme roles, CSS colours or None. radius: px (default: the video's)."""
+    return dict(t="box", id=id, x=x, y=y, w=w, h=h, fill=fill, line=line, radius=radius, o=o, cls=cls)
+
+
+def raw(id, html, x, y, w, h, o=1, effect=None, params=None):
+    """Anything the blocks don't cover: your own HTML or inline SVG in a w×h box at (x, y) (an icon, a chart, a
+    map, a styled card). It is checked and morphed as one box: keep its id while it is the same thing. Style it
+    inline or with classes from Video(css=...); no data-id or scripts inside."""
+    if "data-id" in html or "<script" in html.lower():
+        raise KitError("raw %r: no data-id or <script> inside raw html" % id)
+    return dict(t="raw", id=id, html=html, x=x, y=y, w=w, h=h, o=o, effect=effect, params=params)
 
 
 def circle(id, cx, cy, r, fill="primary", line=None, o=1, effect=None, params=None):
@@ -193,20 +243,49 @@ def logo(id, x, y, size=120, o=1):
 # ------------------------------------------------------------------ the video
 
 class Video:
-    def __init__(self, format="short", theme="dark", music="curious", voice="af_heart"):
-        if format not in FORMATS:
-            raise KitError("format must be one of %s" % ", ".join(FORMATS))
-        if theme not in THEMES:
-            raise KitError("theme must be one of %s" % ", ".join(THEMES))
+    def __init__(self, format="short", theme="dark", music="curious", voice="af_heart", fonts=None, css="",
+                 texture="dots", radius=20, sfx=True, new_screen=None, length=None):
+        """format: "short" | "long" | "square" | (width, height). theme: "dark" | "light" | a dict of colour roles
+        (any subset of %s, plus "base": the theme the rest comes from). fonts: {"heading", "body", "mono", "hand"}
+        families (any Google Font). css: extra CSS (classes for text(cls=), box(cls=), raw()). texture: "dots" |
+        "lines" | None (the background). radius: default box corner (px). sfx: automatic sound effects on/off.
+        new_screen: how new screens arrive, cycled: "build" | "cut" | "move" | "fade" | "zoom" | a transition string.
+        length: (min_s, max_s) target for the length warning (Shorts default 60-90 s; None for no warning)."""
+        self.f = _format(format)
+        self.th, self.theme = _theme(theme)
         if music is not None and music not in MUSIC:
             raise KitError("music must be one of %s (or None)" % ", ".join(MUSIC))
-        self.f, self.th, self.music, self.voice = FORMATS[format], THEMES[theme], music, voice
-        self.format, self.theme = format, theme
+        if texture not in ("dots", "lines", None):
+            raise KitError('texture must be "dots", "lines" or None')
+        self.music, self.voice = music, voice
+        self.format = format if isinstance(format, str) else "%dx%d" % tuple(format)
+        self.fonts_ = dict(DEFAULT_FONTS, **(fonts or {}))
+        self.css, self.texture, self.radius, self.sfx_auto = css, texture, radius, sfx
+        self.new_screen = tuple(new_screen) if new_screen else NEW_SCREEN
+        self.length = length if length is not None else ((60, 90) if self.format == "short" else None)
         self.W, self.H, self.safe = self.f["w"], self.f["h"], self.f["safe"]
         self.beats = []
 
     def size(self, s):
         return self.f["sizes"][s] if isinstance(s, str) else s
+
+    @property
+    def fonts(self):
+        """The fonts to pass to render: every family the video can use, with its weights."""
+        out, seen = [], set()
+        fams = [(self.fonts_["heading"], [500, 700]), (self.fonts_["body"], [400, 500, 700]), (self.fonts_["mono"], [500]),
+                (self.fonts_["hand"], [400])]
+        for b in self.beats:
+            fams += [(e["font"], [e.get("weight", 400)]) for e in b["els"] if e.get("font")]
+        for fam, wts in fams:
+            if fam in seen:
+                for f in out:
+                    if f["family"] == fam:
+                        f["weights"] = sorted(set(f["weights"]) | set(wts))
+                continue
+            seen.add(fam)
+            out.append({"family": fam, "weights": list(wts)})
+        return out
 
     def beat(self, say, elements, hold=None, sfx=None, transition=None, payoff=False, stagger=0.08):
         """One keyframe. say: the narration line (None for a silent beat: then hold= seconds). elements: a list (lists
@@ -307,14 +386,21 @@ class Video:
                 body = _re.sub(r"\*([^*]+)\*", r'<span class="ac">\1</span>', body)
             else:
                 body = body.replace("*", "")
-            cls = "a t mono" if e["mono"] else ("a t hand" if e.get("hand") else "a t")
-            return ('<div%s class="%s" style="%swidth:%gpx;font-size:%gpx;font-weight:%d;color:%s;text-align:%s;%s">%s</div>'
-                    % (a, cls, st, w, px, e["weight"], self._col(e["color"]), e["align"], op, body))
+            cls = "a t mono" if e["mono"] else ("a t hand" if e.get("hand") else
+                                               "a t hd" if e["size"] in ("hero", "head", "title") else "a t")
+            if e.get("cls"):
+                cls += " " + e["cls"]
+            ff = "font-family:'%s',sans-serif;" % e["font"] if e.get("font") else ""
+            return ('<div%s class="%s" style="%swidth:%gpx;font-size:%gpx;font-weight:%d;color:%s;text-align:%s;%s%s">%s</div>'
+                    % (a, cls, st, w, px, e["weight"], self._col(e["color"]), e["align"], ff, op, body))
         if t == "box":
             fill = self._col(e["fill"]) if e["fill"] else "transparent"
             bd = "3px solid %s" % self._col(e["line"]) if e["line"] else "none"
-            return ('<div%s class="a" style="%swidth:%gpx;height:%gpx;background-color:%s;border:%s;border-radius:%gpx;%s"></div>'
-                    % (a, st, e["w"], e["h"], fill, bd, e["radius"], op))
+            rad = self.radius if e["radius"] is None else e["radius"]
+            return ('<div%s class="a%s" style="%swidth:%gpx;height:%gpx;background-color:%s;border:%s;border-radius:%gpx;%s"></div>'
+                    % (a, " " + e["cls"] if e.get("cls") else "", st, e["w"], e["h"], fill, bd, rad, op))
+        if t == "raw":
+            return ('<div%s class="a" style="%swidth:%gpx;height:%gpx;%s">%s</div>' % (a, st, e["w"], e["h"], op, e["html"]))
         if t == "img":
             return ('<img%s class="a" src="%s" style="%swidth:%gpx;height:%gpx;border-radius:%gpx;object-fit:cover;%s">'
                     % (a, _h.escape(e["src"]), st, e["w"], e["h"], e["radius"], op))
@@ -383,8 +469,10 @@ class Video:
                 n_new += 1
                 # a new screen mostly BUILDS (old content clears, new elements rise in one after another); a cut or a
                 # quick move now and then for punch
-                tr = ["morph %g ease=expo.out" % (f["morph"] + 0.1), "cut", "morph %g ease=expo.out" % (f["morph"] + 0.1),
-                      "move-left %g ease=expo.out" % f["move"]][n_new % 4]
+                kind = self.new_screen[n_new % len(self.new_screen)]
+                tr = {"build": "morph %g ease=expo.out" % (f["morph"] + 0.1), "cut": "cut",
+                      "move": "move-left %g ease=expo.out" % f["move"], "fade": "fade 0.5",
+                      "zoom": "zoom-in %g ease=expo.out" % (f["morph"] + 0.1)}.get(kind, kind)
             if tr and tr.startswith("morph") and prev:
                 pos = 0
                 for e in prev:   # leaving elements stay in this beat at opacity 0, at their stacking place
@@ -428,7 +516,9 @@ class Video:
         for n, b in enumerate(self.beats):
             words = len((b["say"] or "").split())
             auto = None
-            if b["payoff"]:
+            if not self.sfx_auto:
+                pass
+            elif b["payoff"]:
                 auto = "ding 0.3"
             elif n > 0 and b["tr_in"] and not b["tr_in"].startswith("morph") and words_since >= 15:
                 auto = "swoosh-soft"
@@ -457,13 +547,18 @@ class Video:
             if b["sfx_out"]:
                 a += ' data-sfx="%s"' % b["sfx_out"]
             els = sorted(b["els_out"], key=lambda e: 0 if e["t"] in ("box", "img") else 1)
-            secs.append('<section data-slide class="s"%s>\n<div data-id="kit-grid" class="grid"></div>\n%s\n</section>' % (a, "\n".join(self._html(e) for e in els)))
-        css = (".s{background:%(bg)s;color:%(text)s;font-family:'Space Grotesk',sans-serif;"
-               "}.grid{position:absolute;inset:0;background-image:radial-gradient(%(surface)s 2px,transparent 2px);background-size:48px 48px}"
+            grid = '<div data-id="kit-grid" class="grid"></div>\n' if self.texture else ""
+            secs.append('<section data-slide class="s"%s>\n%s%s\n</section>' % (a, grid, "\n".join(self._html(e) for e in els)))
+        tex = {"dots": "radial-gradient(%(surface)s 2px,transparent 2px);background-size:48px 48px",
+               "lines": "linear-gradient(%(surface)s 1px,transparent 1px),linear-gradient(90deg,%(surface)s 1px,transparent 1px);background-size:64px 64px",
+               None: "none"}[self.texture] % th
+        fo = self.fonts_
+        css = (".s{background:%(bg)s;color:%(text)s;font-family:'%(body)s',sans-serif;"
+               "}.grid{position:absolute;inset:0;background-image:%(tex)s}"
                ".a{position:absolute;box-sizing:border-box;margin:0;line-height:1.08;white-space:pre-wrap}"
-               ".t{letter-spacing:-.02em}.mono{font-family:'JetBrains Mono',monospace;letter-spacing:0;line-height:1.35}"
-               ".hand{font-family:'Handlee',cursive;font-weight:400;letter-spacing:0}.ac{color:%(accent)s}svg.v{position:absolute;left:0;top:0;width:%(W)dpx;height:%(H)dpx;overflow:visible}"
-               % dict(th, W=self.W, H=self.H))
+               ".t{letter-spacing:-.02em}.hd{font-family:'%(heading)s',sans-serif}.mono{font-family:'%(mono)s',monospace;letter-spacing:0;line-height:1.35}"
+               ".hand{font-family:'%(hand)s',cursive;font-weight:400;letter-spacing:0}.ac{color:%(accent)s}svg.v{position:absolute;left:0;top:0;width:%(W)dpx;height:%(H)dpx;overflow:visible}"
+               % dict(th, W=self.W, H=self.H, tex=tex, **fo)) + self.css
         root = ' data-width="%d" data-height="%d" data-fps="30" data-background="%s" data-voice="%s"' % (self.W, self.H, th["bg"], self.voice)
         if self.music:
             root += ' data-music="%s"' % MUSIC[self.music]
@@ -472,8 +567,10 @@ class Video:
         open(path, "w", encoding="utf-8").write(doc)
         said = sum(len((b["say"] or "").split()) for b in self.beats)
         est = said / 178 * 60 + 2 + sum(b["hold"] or 0 for b in self.beats if not b["say"])   # the local voice: ~178 words/min (steady pacing since 2026-12-01)
-        warn = "" if 63 <= est <= 88 else "  WARNING: aim for 63-88 s by this estimate (about 180-255 spoken words) so the video lands in 60-90 s"
+        lo, hi = self.length or (0, 1e9)
+        warn = "" if not self.length or lo + 3 <= est <= hi - 2 else "  WARNING: aim for %d-%d s by this estimate (about %d-%d spoken words)" % (lo, hi, lo * 3, hi * 3 - 15)
         long = [str(n + 1) for n, b in enumerate(self.beats) if len((b["say"] or "").split()) > 12]
         if long:
             warn += "  NOTE: beats %s speak over 12 words on one still picture: split them so the picture changes on the words" % ", ".join(long)
         print("%d beats, %d spoken words (~%d s), %s %s%s" % (len(self.beats), said, round(est), self.format, self.theme, warn))
+        print("fonts for render: %s" % _j.dumps(self.fonts))

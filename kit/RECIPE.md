@@ -74,7 +74,7 @@ Write 5–8 beats as one chain of thought, each linked to the previous by *becau
 
 ## 6. Build and render once
 Write `gen.py` with the kit, then call `render` with `generator: "gen.py"`, `entry: "deck.html"`,
-`files: [gen.py (+ uploads it uses)]` and `fonts: [{"family":"Space Grotesk","weights":[500,700]},{"family":"JetBrains Mono","weights":[500]}]`.
+`files: [gen.py (+ uploads it uses)]` and `fonts`: the list the build printed ("fonts for render").
 If the kit or the render reports an error, fix that and render again; otherwise you're done: give the user the video
 link, a title and a two-line description. Don't review frames.
 
@@ -82,6 +82,16 @@ link, a title and a two-line description. Don't review frames.
 ```python
 from s2v_kit import *
 v = Video(format="short", theme="dark", music="curious")   # v.safe = (x0, y0, x1, y1); v.W, v.H
+# Any look (defaults = the channel's house style; change only what the brief asks for):
+#   format="short" | "long" | "square" | (width, height)       safe area and type sizes scale to it
+#   theme="dark" | "light" | {"base": "dark", "bg": "#..", "primary": "#..", ...}   roles: bg surface raised border
+#         text soft muted primary secondary accent label bad on_primary (give any subset)
+#   fonts={"heading": "Playfair Display", "body": "Inter", "mono": "...", "hand": "..."}   any Google Fonts
+#   texture="dots" | "lines" | None, radius=20 (box corners), music="curious" | "calm" | None, sfx=True | False
+#   new_screen=["build", "cut", "build", "move"]   how new screens arrive, cycled (also "fade", "zoom", or any
+#         transition string); length=(min_s, max_s) for the length warning (Shorts: 60-90 by default)
+#   css=".glow{box-shadow:0 0 24px #A99BFF}"   classes for text(cls=), box(cls=) and raw()
+# The build prints the fonts to pass to render ("fonts for render: [...]"): pass exactly that list.
 v.beat(say, [elements], hold=None, sfx=None, transition=None, payoff=False)   # say=None + hold=s: a silent beat
 v.build()                                                   # writes deck.html, prints a summary
 ```
@@ -111,6 +121,10 @@ label, bad, surface, raised, border):
 - Any text/circle/path takes `effect=` and `params=` (a library effect, e.g. `effect="ping"`); `v.beat(..., stagger=0.08)`
   sets how quickly new elements follow each other (0 = all at once).
 - `o` = opacity (0 hides; use it to keep a place for something that appears later).
+- `text(..., font="Lobster", cls="glow")`: one text in another font or with your own CSS class.
+- `raw(id, html, x, y, w, h)`: anything the blocks don't cover (an inline SVG icon or chart, a styled card): your
+  own HTML in a w×h box, checked and morphed as one element.
+- Colours anywhere can be theme roles or any CSS colour.
 
 Example (start of a Short about binary search):
 ```python
