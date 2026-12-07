@@ -149,11 +149,12 @@ JSON unless noted. Errors are `{ "error": string }` with a 4xx or 5xx status. No
 
 | Route | Request | Response |
 | --- | --- | --- |
-| `POST /api/projects` | multipart: `prompt` (required), `files` (0..n), optional `size` (`1920x1080`) and `fps` (24, 25, 30, 60) | `201 { id }`. Creates the project (origin `studio`, title = the first ~60 chars of the prompt cut at a word), stores the uploads and the first message, and starts the run when an agent is available. Without one the message is stored parked (target `mcp`). `400`: no prompt, bad `size` or `fps`, a file over 25 MB, not multipart. `500`: uploads could not be stored. A run that fails to start is logged and the response is still `201` |
+| `POST /api/projects` | multipart: `prompt` (required), `files` (0..n), optional `size` (`1920x1080`), `fps` (24, 25, 30, 60) and the toggles `narration`, `sound`, `plan` (`"0"` = off, missing = on) | `201 { id }`. Creates the project (origin `studio`, title = the first ~60 chars of the prompt cut at a word), stores the uploads and the first message, and starts the run when an agent is available. Without one the message is stored parked (target `mcp`). `400`: no prompt, bad `size` or `fps`, a file over 25 MB, not multipart. `500`: uploads could not be stored. A run that fails to start is logged and the response is still `201` |
 | `GET /api/projects/[id]/state` | | `200 ProjectState`. `404` unknown project. Also marks runs left over from a restart as failed (see "Run registry") |
 | `PATCH /api/projects/[id]` | `{ title?, chatUrl? }` (`chatUrl`: an http(s) URL, `""` or `null` clears it) | `200 { ok: true }`. `400` invalid, `404` |
-| `POST /api/projects/[id]/messages` | `{ text, annotations?, baseVersion?, target?, mode? }`: `text` 1..20000 chars, up to 12 annotations, `target` `studio` \| `mcp`, `mode` `queue` \| `now` | `202 { message }`. See below. `400` invalid body, bad annotation (version not rendered, frame out of range, region under 0.2% of the canvas, `toFrame` not greater than `frame`), or target `studio` without an agent. `404` unknown project. `409` a run could not be started because one is going. `500` the annotation images could not be made |
+| `POST /api/projects/[id]/messages` | `{ text, annotations?, baseVersion?, target?, mode?, options? }`: `text` 1..20000 chars, up to 12 annotations, `target` `studio` \| `mcp`, `mode` `queue` \| `now`, `options` `{ narration?, sound?, plan? }` (booleans, missing = on) | `202 { message }`. See below. `400` invalid body, bad annotation (version not rendered, frame out of range, region under 0.2% of the canvas, `toFrame` not greater than `frame`), or target `studio` without an agent. `404` unknown project. `409` a run could not be started because one is going. `500` the annotation images could not be made |
 | `POST /api/projects/[id]/messages/[messageId]/send-now` | | `202 { message }`: a `queued` request becomes `steer`, or, with no run going, starts its own run (the assistant message is returned). A request already `steer` returns `202` unchanged. `409` no longer waiting. `404`, `400` bad id |
+| `POST /api/projects/[id]/messages/[messageId]/approve` | | Approves a storyboard (`messageId` = its assistant message): stores a user message `kind: 'approve'` (`options.approves` = the storyboard id) and starts the builder with the storyboard and the request's toggles. `202 { message }`. `404` no storyboard with that id; `409` already approved, a newer storyboard exists, or a run is going; `400` no agent |
 | `POST /api/projects/[id]/messages/[messageId]/run` | | "Run now": `202 { message }` (the new assistant message). Starts an in-app run for a parked or `pending` MCP request (it becomes target `studio`, `done`), or retries a user request whose latest answer failed or was cancelled (or has none). `400` no agent, already answered, still queued; `404` no such request; `409` a run is going |
 | `DELETE /api/projects/[id]/messages/[messageId]` | | `200 { ok: true }`. Removes a `queued` or `steer` message. `409` a run already took it. `404`, `400` |
 | `POST /api/projects/[id]/queue/resume` | | `202 { message }`: starts the oldest `queued` request (steer messages first, see "The queue"). `404` nothing waiting, `409` a run is going, `400` no agent |
@@ -209,9 +210,55 @@ There is no `lint` tool for the model (its handler stays for the fake provider):
 
 Google Fonts go in the `fonts` input of `render`, as for MCP (`src/lib/fonts.ts`). Fonts a render adds are remembered in the workspace for later renders of the run.
 
+### Planner and storyboard
+
+A request carries three toggles (`RequestOptions`: `narration`, `sound` = music and sound effects, `plan`), chosen in a
+menu next to the prompt (home and workspace composer, remembered in the browser) and stored in `messages.options`.
+With `plan` on and no rendered version yet (`runMode` in `agent.ts`), the run is a **planner** run: `plannerPrompt()`
+(how to interpret the request and plan scenes and beats, what the builder can draw, the essence of motion graphics),
+one tool `submit_storyboard` (`src/lib/studio/storyboard.ts`), no workspace tools. The storyboard (title, idea, look,
+format, seconds, audio, scenes of beats with picture, motion, say, words, sfx) is validated, the toggles are applied to
+it (narration off drops the lines, sound off the music and effects), and it is stored on the assistant message
+(`kind: 'storyboard'`, `storyboard`). The same run then **draws** it: a draft phase with a fresh conversation, the kit
+prompt and only `generate` in draft mode (`ToolContext.draft`, `draftFrames` in `tools.ts`). The draft builds gen.py
+(one `v.beat` per numbered beat), renders it silently (no audio is made, holds of 0.6 s, no version stored), takes the
+middle frame of each keyframe's hold (540 px wide) and stores frames and gen.py under
+`projects/<id>/storyboards/<message id>/`; `storyboard.frames` (one URL per beat), `draftKey` and `draftNote` (beats and
+keyframes do not line up, or the draft failed: the storyboard can still be approved) record it. The conversation shows
+the storyboard as a card (`StoryboardCard`) with each beat's frame; a click opens a viewer on that beat (a UI SDK carousel, `ui/carousel.tsx`: Previous / Next, arrow keys, swipes, a filmstrip of all beats, the beat's description under the frame). A reply while there is still
+no video is feedback: the next planner run gets the latest storyboard and revises it, and its draft starts from the
+previous draft's gen.py (edits, not a rewrite). **Approve & build** (`POST …/approve`) starts the builder from the
+approved draft's gen.py: it renders it as it is with the audio and fixes only clear problems (without a draft it builds
+the storyboard as text, one v.beat per numbered beat); a retry of that build recovers the storyboard from the approval.
+The toggles are also enforced on the deck: with narration off `muteDeck` removes `data-say`, `data-take` and
+`data-voice`; with sound off `data-music` and `data-sfx`, before the audio is made.
+
 ### System prompt
 
-`PREAMBLE` in `agent.ts` plus the s2v guide fetched from the render service (`GET /guide`, cached 10 minutes). The preamble says:
+**Kit mode** (`isKitVideo` in `agent.ts`: every new video, and a base version whose `gen.py` imports `s2v_kit`): the
+model gets `KIT_PREAMBLE` (role, the new-video and change-request workflows, a few rules), the essence of motion
+graphics and the kit recipe with one complete example video (`kit/EXAMPLE.py`, via `recipeWithExample()` in
+`src/lib/kit.ts`; MCP's `get_video_recipe` returns the same), nothing else (no s2v guide, no house docs), and four tools (`KIT_TOOLS` in `tools.ts`):
+`generate` (code / edits / note / render), `contact_sheet`, `get_frames`, `list_voices`. The first user turn lists only
+the uploads and, for a change request, includes the current `gen.py`. A call to any other tool is refused. A failed
+edit shows the current lines where it probably belongs. Hand-made decks (no kit `gen.py`) keep the full prompt and tools
+described below.
+
+
+`PREAMBLE` in `agent.ts` plus the s2v guide fetched from the render service (`GET /guide`, cached 10 minutes). The
+preamble opens with **the essence of motion graphics** (`docs/video-pipeline/motion-essence.md`, read by `videoCraft()`
+in `src/lib/video-craft.ts` and re-read when the file changes; the MCP guide gets the same text): show the verb of each
+line as a physical change, things instead of labelled boxes, a word budget (no text that repeats the narration), a
+physical change on every beat, one world that changes shape, camera moves, one big focal point. The kit backs it with a
+PICTURE CHECK printed by every build (words on screen, captions that repeat the narration, beats where only text or
+colour changes, camera or group moves) and LAYOUT warnings (shapes past the safe area; printed, not fatal). Text
+overlapping text, text outside the safe area, text under the minimum size and duplicate ids stop the build, all listed in
+one error, plus `camera=(x, y, zoom)` on a beat, `emerge(el, from)` for things
+that come out of other things and `v.measure(el)` for an element's estimated box, and `icon(id, name, x, y, size, color)` with 40 line pictograms
+(`ICONS`) so things are drawn as what they are. The default look has no brand: no logo is documented or suggested
+(`logo()` stays only so older generators build). The fonts the kit prints ("fonts for
+render") are added to every render with a generator (`GeneratorRun.fonts`, `mergeFonts`), in Studio and over MCP. A run
+gets a note after 4 failed `generate`/`render` calls in a row and stops after 6. The preamble also says:
 
 - **Make a motion video, not a slideshow.** A slide is a keyframe. Think in scenes (one idea on one layout) and beats (one noticeable change each, one keyframe each); plan them, write a scene's first keyframe, then make each beat with `copy_of` + edits. Lasting elements keep the same `data-id` so the morph moves them; new elements enter by themselves. Morphs of about 0.4–1 s inside a scene, holds of 0.3–1.5 s (2–3 s to read). Target for a 60–90 s explainer: 6–10 scenes of 4–10 keyframes, at least 70% morphs, average hold under 2 s.
 - **Use the whole toolbox**, with when to reach for each: `data-draw` for lines and edges, `data-stagger`/`data-delay`, `data-ease`, sub-decks for something that keeps moving while the scene holds (its own small file, built with the same slide tools), `data-animate="spin"`, media for ambient life during holds, a wrapper group as a camera, zooms between scenes. If the render's motion check says slideshow or no features, rework before finishing.

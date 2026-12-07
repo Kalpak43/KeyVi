@@ -1,4 +1,4 @@
-import type { Annotation, MessageDTO, ProjectState, Timeline, UploadDTO } from '@/lib/studio/types';
+import type { Annotation, MessageDTO, ProjectState, RequestOptions, Timeline, UploadDTO } from '@/lib/studio/types';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -34,7 +34,7 @@ export const api = {
     fetch('/api/projects', { method: 'POST', body: form }).then((r) => parse<{ id: string }>(r)),
   sendMessage: (
     id: string,
-    body: { text: string; annotations?: Annotation[]; baseVersion?: number; target?: 'studio' | 'mcp'; mode?: 'queue' | 'now' },
+    body: { text: string; annotations?: Annotation[]; baseVersion?: number; target?: 'studio' | 'mcp'; mode?: 'queue' | 'now'; options?: Partial<RequestOptions> },
   ) => fetch(`/api/projects/${id}/messages`, { method: 'POST', ...json(body) }).then((r) => parse<{ message: MessageDTO }>(r)),
   runPending: (id: string, messageId: number) =>
     fetch(`/api/projects/${id}/messages/${messageId}/run`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
@@ -42,6 +42,8 @@ export const api = {
     fetch(`/api/projects/${id}/messages/${messageId}/send-now`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
   removeMessage: (id: string, messageId: number) =>
     fetch(`/api/projects/${id}/messages/${messageId}`, { method: 'DELETE' }).then((r) => parse<{ ok: true }>(r)),
+  approve: (id: string, messageId: number) =>
+    fetch(`/api/projects/${id}/messages/${messageId}/approve`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
   resumeQueue: (id: string) => fetch(`/api/projects/${id}/queue/resume`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
   cancel: (id: string) => fetch(`/api/projects/${id}/cancel`, { method: 'POST' }).then((r) => parse<{ ok: true }>(r)),
   patch: (id: string, body: { title?: string; chatUrl?: string | null }) =>

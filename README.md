@@ -68,6 +68,7 @@ Details, request and response shapes and status codes: [docs/STUDIO.md](docs/STU
 | `PATCH /api/projects/[id]` | `{ title?, chatUrl? }` |
 | `POST /api/projects/[id]/messages` | `{ text, annotations?, baseVersion?, target?, mode? }`: annotations are resolved against `plan.json` and their images made; `studio` starts a run (202), or queues when one is going (`mode: 'now'` = steer); `mcp` stores a pending request |
 | `POST /api/projects/[id]/messages/[messageId]/send-now` | adds a queued request to the running job, or starts it when nothing runs |
+| `POST /api/projects/[id]/messages/[messageId]/approve` | approves a planner's storyboard and starts the builder from it |
 | `POST /api/projects/[id]/messages/[messageId]/run` | "Run now": starts an in-app run for a parked or pending MCP request, or retries a failed or cancelled one |
 | `DELETE /api/projects/[id]/messages/[messageId]` | removes a request that is still queued or waiting to be added |
 | `POST /api/projects/[id]/queue/resume` | starts the oldest queued request |
@@ -170,10 +171,11 @@ artifacts  version_id, kind 'video' | 'sheet' | 'plan' | 'measurements', key, si
 uploads    id, project_id, path ('assets/<name>', unique per project), size, content_type, key, created_at
 messages   id, project_id, role 'user' | 'assistant', text, annotations (json, user), base_version?, target 'studio' | 'mcp'?,
            status 'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled',
-           picked_by? (the assistant message whose run took a 'Send now' message), events (json, assistant), version_numbers (json), error?, created_at, updated_at
+           picked_by? (the assistant message whose run took a 'Send now' message), events (json, assistant), version_numbers (json),
+           kind? 'storyboard' | 'approve', options (json, user: narration / sound / plan, approves), storyboard (json), error?, created_at, updated_at
 ```
 
-Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. `uploads` and `messages` came with Studio (migrations `0001`, `0002`, both additive); `messages.usage` (migration `0003`) holds the tokens and cost of each Studio run (`LLM_PRICE_*` in `.env`). Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv .py`; everything else (fonts, images, SVG) is an asset.
+Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. `uploads` and `messages` came with Studio (migrations `0001`, `0002`, both additive); `messages.usage` (migration `0003`) holds the tokens and cost of each Studio run (`LLM_PRICE_*` in `.env`); `messages.kind`, `options` and `storyboard` (migration `0005`) hold the composer toggles and the planner's storyboards. Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv .py`; everything else (fonts, images, SVG) is an asset.
 
 ## Environment variables
 

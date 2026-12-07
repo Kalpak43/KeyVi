@@ -9,6 +9,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { useFileDrop } from '@/components/FileChips';
+import { RequestToggles, useRequestOptions } from '@/components/RequestToggles';
 import { timecode } from '@/components/time';
 import { cn } from '@/lib/utils';
 import { FrameThumb } from './FrameThumb';
@@ -38,6 +39,10 @@ export function Composer() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [options, setOptions] = useRequestOptions();
+  // planning is for a video that does not exist yet (a new one, or feedback on its storyboard)
+  const hasVideo = state.versions.some((v) => v.status === 'rendered');
+  const reviewing = !hasVideo && state.messages.some((m) => m.kind === 'storyboard' && !m.approved);
   const input = useRef<HTMLInputElement>(null);
   const { agent, running } = state;
   const disabled = busy;
@@ -70,6 +75,7 @@ export function Composer() {
         annotations: annotations.length ? annotations : undefined,
         baseVersion: version ?? undefined,
         target,
+        options: { ...options, plan: options.plan && !hasVideo },
         ...(running && target === 'studio' ? { mode: mode ?? 'queue' } : {}),
       });
       setText('');
@@ -153,7 +159,7 @@ export function Composer() {
           onKeyDown={onKey}
           rows={3}
           disabled={disabled}
-          placeholder={running ? 'Add a change while it works…' : annotations.length ? 'What should change here?' : 'Describe a change…'}
+          placeholder={running ? 'Add a change while it works…' : annotations.length ? 'What should change here?' : reviewing ? 'What should change in the storyboard?' : 'Describe a change…'}
           aria-label="Message"
           className="min-h-16 resize-none border-0 bg-transparent px-4 pt-3 pb-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
@@ -171,6 +177,7 @@ export function Composer() {
           <Button variant="ghost" size="icon-sm" aria-label="Attach assets" onClick={() => input.current?.click()} disabled={uploading}>
             {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
           </Button>
+          {agent.available && <RequestToggles value={options} onChange={setOptions} plan={!hasVideo} />}
           {agent.available && agent.provider && (
             <span className="truncate text-[11px] text-muted-foreground">
               {PROVIDERS[agent.provider]}

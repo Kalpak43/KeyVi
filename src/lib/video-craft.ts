@@ -1,18 +1,34 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+
 /**
- * What makes a video a video and not a presentation, for the models that write decks. Shared by the Studio agent's
- * system prompt and the MCP platform note so both get the same idea; the s2v mechanics follow it in each.
+ * The essence of motion graphics (docs/video-pipeline/motion-essence.md): what makes a video a video and not a
+ * presentation, for the models that write decks. Shared by the Studio agent's system prompt and the MCP platform note
+ * so both get the same idea; the s2v mechanics follow it in each. Read fresh whenever the file changes, so editing the
+ * guide changes the agent without a restart.
  */
-export const VIDEO_CRAFT = `WHAT MAKES IT A VIDEO, NOT A PRESENTATION
-A presentation is a stack of finished pages that a speaker talks over: each slide holds everything at once, the viewer reads it at their own pace, and the change to the next slide is a page turn. A video has no speaker and no page turns. The motion itself carries the explanation, it plays at its own speed, and the viewer cannot go back and re-read. Write for that:
-1. Continuity. Things persist and travel. When something changes, the SAME element moves, grows, recolours or splits; it is not swapped for a new picture. The viewer's eye follows one object from beat to beat, so a scene's layout stays put and only what changes moves. Whole-picture changes (cuts, slide-wide transitions) happen only between scenes, like a change of shot in a film.
-2. Motion means something. Every movement says something: growth (a bar rising), cause and effect (an arrow drawing from A to B, then B lighting up), order (items arriving one after another in reading order), comparison (two things sliding side by side), focus (zooming in on the part that matters). Movement that only decorates, such as everything bouncing in at once, is noise.
-3. One focal point at a time. Motion pulls the eye, so in each beat only the thing the viewer should look at moves or appears; everything else holds, dims or steps back. If three unrelated things change in one beat, the viewer sees none of them clearly.
-4. Reveal as you go. Show information at the moment it is needed, not before: a diagram node by node, a list item by item, an equation term by term, a chart's bars as each is discussed. Never put the finished explanation on screen and then hold it.
-5. Time is the medium. Pacing replaces layout. Give each beat enough time to be seen (about 0.5–1 s for a simple change, 2–3 s for something to read) and no more. Vary the rhythm: quick beats while building, a longer pause on the key result. A picture with nothing new or moving for more than about 2 s is dead air.
-6. Few words, big and timed. A video is not read like a document. Use short labels and one line of text at a time, as large as the layout allows, appearing when it applies and staying long enough to read. Paragraphs, bullet walls and dense tables belong in documents, not videos.
-7. Alive but calm. Real footage never freezes completely. During holds something small keeps moving (a marker pulses, a highlight sweeps, a gradient drifts), quiet enough not to compete with the focal point.
-8. Physical movement. Things accelerate and settle like objects with weight: quick arrivals that ease out, not linear slides. They enter from somewhere that makes sense (the next item from below the list, a child node out of its parent, a result out of the step that produced it).
-9. A beginning, a middle and an end. Open with a hook (the question, or the striking result), build it up step by step, land the payoff, and end on a resolved final picture that holds long enough to register.
-Two checks before you render:
-- The verb test: describe the planned video in one sentence per scene, using verbs of change ("the array splits in two, each half sorts itself, the halves merge back in order"). If your description reads "slide 1 shows X, slide 2 shows Y", you are making a presentation.
-- The pause test: pause on any hold. It should look like a moment inside a movement (a half-built diagram, one step highlighted), not a finished page with a title and bullet points that the next keyframe replaces with another finished page.`;
+const FILE = path.join(process.cwd(), 'docs', 'video-pipeline', 'motion-essence.md');
+/** Where a prompt template takes the guide; replaced by videoCraft() when the prompt is built. */
+export const CRAFT_MARK = '@@VIDEO_CRAFT@@';
+
+let cache: { mtimeMs: number; text: string } | null = null;
+
+export function videoCraft(): string {
+  try {
+    const mtimeMs = statSync(FILE).mtimeMs;
+    if (cache?.mtimeMs !== mtimeMs) {
+      // markdown headings become plain upper-case section titles, like the rest of the prompt
+      const text = readFileSync(FILE, 'utf8')
+        .replace(/^# (.+)$/m, (_, t: string) => t.toUpperCase())
+        .replace(/^## (.+)$/gm, (_, t: string) => t.toUpperCase())
+        .trim();
+      cache = { mtimeMs, text };
+    }
+    return cache.text;
+  } catch {
+    return cache?.text ?? FALLBACK;
+  }
+}
+
+const FALLBACK = `THE ESSENCE OF MOTION GRAPHICS
+A motion graphic is an idea acted out by things on screen: the narrator says it, the picture does it. Show the verb of every line (splits, multiplies, travels, fails, grows) as a physical change; draw things as what they are instead of labelling boxes; keep on-screen text to a few words and never repeat the narration; make something move, grow, split, draw on or travel on every beat; keep one world that changes shape; push in and pull back with the camera; one big focal point at a time.`;

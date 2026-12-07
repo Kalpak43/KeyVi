@@ -32,6 +32,8 @@ const body = z.object({
   target: z.enum(['studio', 'mcp']).optional(),
   /** while a job is running: 'queue' (default) waits for its own run, 'now' is added to the running job */
   mode: z.enum(['queue', 'now']).optional(),
+  /** composer toggles (missing = on) */
+  options: z.object({ narration: z.boolean().optional(), sound: z.boolean().optional(), plan: z.boolean().optional() }).optional(),
 });
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -58,7 +60,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return fail(500, `Could not make the annotation images: ${errMessage(e)}`);
   }
   const baseVersion = b.baseVersion ?? b.annotations?.[0]?.version ?? (await latestVersion(id, true))?.number ?? null;
-  const userMsg = await createUserMessage({ projectId: id, text: b.text, annotations: stored, baseVersion, target, error: target === 'mcp' && !b.target && !available ? PARKED : null, status: waiting ? (b.mode === 'now' ? 'steer' : 'queued') : undefined });
+  const userMsg = await createUserMessage({ projectId: id, text: b.text, annotations: stored, baseVersion, target, error: target === 'mcp' && !b.target && !available ? PARKED : null, status: waiting ? (b.mode === 'now' ? 'steer' : 'queued') : undefined, options: b.options ?? null });
   if (target === 'mcp') return json({ message: messageDto(userMsg) }, 202);
 
   if (waiting) {

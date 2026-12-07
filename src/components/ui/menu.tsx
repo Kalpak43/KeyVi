@@ -3,10 +3,12 @@
 import * as React from "react"
 import {
   Menu,
+  MenuCheckboxItem as MenuCheckboxItemPrimitive,
   MenuContent as MenuContentPrimitive,
   MenuGroup,
   MenuGroupLabel as MenuGroupLabelPrimitive,
   MenuItem as MenuItemPrimitive,
+  MenuItemIndicator,
   MenuSeparator as MenuSeparatorPrimitive,
   MenuShortcut as MenuShortcutPrimitive,
   MenuTrigger,
@@ -46,6 +48,18 @@ function MenuItem({ className, ...props }: Styled<typeof MenuItemPrimitive>) {
   )
 }
 
+function MenuCheckboxItem({ className, ...props }: Styled<typeof MenuCheckboxItemPrimitive>) {
+  return (
+    <MenuCheckboxItemPrimitive
+      className={cn(
+        "group/menu-item relative flex cursor-default items-center gap-2 rounded-md px-1.5 py-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
 function MenuGroupLabel({ className, ...props }: Styled<typeof MenuGroupLabelPrimitive>) {
   return (
     <MenuGroupLabelPrimitive
@@ -71,4 +85,4 @@ function MenuShortcut({ className, ...props }: Styled<typeof MenuShortcutPrimiti
   )
 }
 
-export { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuShortcut, MenuTrigger }
+export { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIndicator, MenuSeparator, MenuShortcut, MenuTrigger }

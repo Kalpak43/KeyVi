@@ -38,6 +38,22 @@ export const fontsSchema = z
 
 export type FontSpec = z.infer<typeof fontSpecSchema>;
 
+/** Fonts from several sources as one list: one entry per family, weights and italics combined. */
+export function mergeFonts(...lists: (FontSpec[] | undefined)[]): FontSpec[] | undefined {
+  const out = new Map<string, FontSpec>();
+  for (const f of lists.flat()) {
+    if (!f) continue;
+    const key = f.family.trim().toLowerCase();
+    const hit = out.get(key);
+    if (!hit) out.set(key, { ...f, weights: f.weights ? [...f.weights] : undefined });
+    else {
+      hit.weights = [...new Set([...(hit.weights ?? [400, 700]), ...(f.weights ?? [400, 700])])].sort((a, b) => a - b);
+      hit.italic = hit.italic || f.italic;
+    }
+  }
+  return out.size ? [...out.values()] : undefined;
+}
+
 export class FontError extends Error {}
 
 interface Face {

@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import type { Diagnostic, Version } from '@/db/schema';
 import { pathProblem } from '@/lib/files';
-import { addGoogleFonts, FontError, fontsSchema, type FontSpec } from '@/lib/fonts';
+import { addGoogleFonts, FontError, fontsSchema, mergeFonts, type FontSpec } from '@/lib/fonts';
 import {
   artifactOf,
   createProject,
@@ -21,8 +21,8 @@ import {
 import { AudioError, listVoices, prepareAudio } from '@/lib/audio';
 import { catalogueLine, decideEffect, EffectError, expandEffects, listEffects, proposeEffect, renderPreview } from '@/lib/effects';
 import { summariseDiagnostics } from '@/lib/diagnostics';
-import { VIDEO_CRAFT } from '@/lib/video-craft';
-import { recipe } from '@/lib/kit';
+import { CRAFT_MARK, videoCraft } from '@/lib/video-craft';
+import { recipeWithExample } from '@/lib/kit';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
 import { renderAndStore, type RenderReport } from '@/lib/render';
 import { annotationImages, describeAnnotations, spanLegend } from '@/lib/studio/annotations';
@@ -66,7 +66,7 @@ This is KeyVi, the platform around the s2v tool. The guide below describes the t
 - **Generators (code mode): write the program, not the deck.** Hand-written keyframes repeat the whole scene on every beat, and you pay for every repeated character. Instead send a Python generator (e.g. \`gen.py\`): helpers for the parts that repeat (a node, a label, a bar), a function that returns one keyframe's elements for a given state, the states as data, loops that add the keyframes, and positions and sizes computed in code. Make it as SHORT as possible without lowering the video's quality (readability does not matter): write nothing twice, never one function per keyframe (a function that runs once means a scene function or a state list is missing), compute algorithm steps (traversals, searches, paths) and loop over them one beat per step, terse names and one-liners are fine. The result includes a GENERATOR CHECK (size, keyframes, how many times larger the deck is than the code, single-use functions, literal markup): fold what it flags into helpers and data. Pass \`generator: "gen.py"\` to \`render\`, \`lint_deck\` or \`patch_render\`: the server runs it, adds the files it writes to the deck, then checks or renders them, and the generator is stored with the version. After the first send, never resend the whole generator. Later changes: either edit the generator (\`patch_render\` with \`edits\` to it and \`generator\` set again; this regenerates the whole deck) or fix one keyframe of the generated deck directly with \`patch_render\` (quick, but the next generator run overwrites it, so carry the fix into the generator too). Your choice per change. ${GENERATOR_HELP}
 - **Videos are narrated (unless the user asks for no voice).** Work story → script → picture: the arc as scenes, then one short spoken line per beat (about 150 words a minute), then each beat's picture showing what its line says. Put the line in \`data-say\` on its keyframe (no \`data-duration\` there: the voice sets the timing), \`data-take\` on each scene's first keyframe, \`data-sfx\` names on what arrives (at most one per beat), one \`data-music\` mood on the deck root; the guide's "Sound" section has the details. The server records the voice, effects and music with ElevenLabs (cached, so re-renders cost nothing) on \`lint_deck\`, \`render\` and \`patch_render\`, and the result has one audio line. \`list_voices\` only when the user wants a particular voice (\`data-voice\`). In a generator, keep each beat's line next to its state.
 
-${VIDEO_CRAFT}
+${CRAFT_MARK}
 
 ---
 
@@ -102,11 +102,11 @@ async function withAudio(entry: string, files: FileInput[]): Promise<{ files: Fi
 }
 
 /** Run the generator (when given) over the files. Returns the files with its output, and a report line for the result. */
-async function applyGenerator(files: FileInput[], generator: string | undefined): Promise<{ files: FileInput[]; report: string } | { error: string }> {
-  if (!generator) return { files, report: '' };
+async function applyGenerator(files: FileInput[], generator: string | undefined): Promise<{ files: FileInput[]; report: string; fonts: FontSpec[] } | { error: string }> {
+  if (!generator) return { files, report: '', fonts: [] };
   try {
     const run = await runGenerator(generator, files);   // runGenerator adds the house-style kit (src/lib/kit.ts)
-    return { files: withGenerated(files, run) as FileInput[], report: `${generatorReport(generator, run)}\n\n` };
+    return { files: withGenerated(files, run) as FileInput[], report: `${generatorReport(generator, run)}\n\n`, fonts: run.fonts };
   } catch (e) {
     if (e instanceof GeneratorError) return { error: `${e.message}\nNothing was rendered. Fix the generator and call again.` };
     throw e;
@@ -267,7 +267,7 @@ export function createMcpServer(): McpServer {
   const server = new McpServer({ name: 'keyvi', version: '0.1.0' }, { instructions: INSTRUCTIONS });
 
   // ---------------------------------------------------------------- guide
-  const loadGuide = async () => PLATFORM_NOTE + (await s2v.guide());
+  const loadGuide = async () => PLATFORM_NOTE.replace(CRAFT_MARK, videoCraft()) + (await s2v.guide());
 
   server.registerResource(
     'guide',
@@ -303,11 +303,11 @@ export function createMcpServer(): McpServer {
     {
       title: 'Get the one-shot video recipe',
       description:
-        'Read this before making a video from a prompt in one go: the channel\'s one-shot method (brief, research only if the topic needs it, a story chain, cohesive narration, a visual plan in the topic\'s own terms) and the house-style kit (s2v_kit, importable by every generator) that draws and animates everything in the channel\'s style. With it a video is planned, written and rendered once, without a review round.',
+        'Read this before making a video from a prompt in one go: the one-shot method (brief, research only if the topic needs it, a story chain, cohesive narration, a visual plan in the topic\'s own terms) and the house-style kit (s2v_kit, importable by every generator) that draws and animates everything in the channel\'s style. With it a video is planned, written and rendered once, without a review round.',
       inputSchema: {},
       annotations: ann('Get the one-shot video recipe', { readOnlyHint: true, idempotentHint: true }),
     },
-    async () => text(recipe()),
+    async () => text(recipeWithExample()),
   );
 
   server.registerTool(
@@ -545,7 +545,7 @@ export function createMcpServer(): McpServer {
       if (unknown) return unknown;
       const gen = await applyGenerator(given, generator);
       if ('error' in gen) return fail(gen.error);
-      const withFonts = await withGoogleFonts(gen.files, fonts);
+      const withFonts = await withGoogleFonts(gen.files, mergeFonts(fonts, gen.fonts));
       if ('error' in withFonts) return fail(withFonts.error);
       const sound = await withAudio(entry, (await withUploads(project_id, withFonts.files)).files);
       if ('error' in sound) return fail(sound.error);
@@ -595,7 +595,7 @@ export function createMcpServer(): McpServer {
       if (unknown) return unknown;
       const gen = await applyGenerator(given, generator);
       if ('error' in gen) return fail(gen.error);
-      const withFonts = await withGoogleFonts(gen.files, fonts);
+      const withFonts = await withGoogleFonts(gen.files, mergeFonts(fonts, gen.fonts));
       if ('error' in withFonts) return fail(withFonts.error);
       const sound = await withAudio(entry, (await withUploads(project_id, withFonts.files)).files);
       if ('error' in sound) return fail(sound.error);
@@ -686,6 +686,7 @@ export function createMcpServer(): McpServer {
         return fail(err instanceof Error ? err.message : String(err));
       }
       let genReport = '';
+      let genFonts: FontSpec[] = [];
       if (generator) {
         const gen = await applyGenerator((await ws.deckFiles((p) => !ws.isText(p))) as FileInput[], generator);
         if ('error' in gen) return fail(gen.error);
@@ -694,13 +695,15 @@ export function createMcpServer(): McpServer {
           else ws.setText(f.path, f.content);
         }
         genReport = gen.report;
+        genFonts = gen.fonts;
       }
+      const allFonts = mergeFonts(fonts, genFonts);
       if (entry) ws.entry = entry;
       if (!ws.has(ws.entry)) return fail(`${genReport}entry "${ws.entry}" does not exist after the changes.`);
       let files: FileInput[];
       try {
-        const base = await ws.deckFiles((p) => Boolean(fonts?.length) && p === 'fonts/fonts.css');
-        files = (await addGoogleFonts(base, fonts)).files as FileInput[];
+        const base = await ws.deckFiles((p) => Boolean(allFonts?.length) && p === 'fonts/fonts.css');
+        files = (await addGoogleFonts(base, allFonts)).files as FileInput[];
       } catch (e) {
         if (e instanceof FontError) return fail(`fonts: ${e.message} Nothing was rendered.`);
         throw e;

@@ -155,6 +155,12 @@ export interface StoredUsage {
   turns: { input: number; cached: number; output: number; thoughts: number }[];
 }
 
+/** What a request asks for besides its text (Studio composer toggles). Missing fields mean "on". */
+export type StoredOptions = { narration?: boolean; sound?: boolean; plan?: boolean; /** kind 'approve': the storyboard message it approves */ approves?: number };
+
+/** A planner's storyboard (types in src/lib/studio/types.ts, `Storyboard`); stored as JSON on its assistant message. */
+export type StoredStoryboard = import('@/lib/studio/types').Storyboard;
+
 /** The conversation of the Studio editor (and the requests handed to a Claude chat over MCP). */
 export const messages = pgTable(
   'messages',
@@ -174,6 +180,12 @@ export const messages = pgTable(
     events: jsonb('events').$type<StoredEvent[]>(),
     versionNumbers: jsonb('version_numbers').$type<number[]>(),
     usage: jsonb('usage').$type<StoredUsage | null>(),
+    /** null = an ordinary message; 'storyboard' = a planner run's answer (assistant); 'approve' = approving one (user) */
+    kind: text('kind').$type<'storyboard' | 'approve' | null>(),
+    /** user messages: narration / music and sound effects / plan first */
+    options: jsonb('options').$type<StoredOptions | null>(),
+    /** kind 'storyboard': the storyboard the planner submitted */
+    storyboard: jsonb('storyboard').$type<StoredStoryboard | null>(),
     error: text('error'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

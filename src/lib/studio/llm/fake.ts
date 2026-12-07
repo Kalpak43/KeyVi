@@ -1,6 +1,7 @@
 /**
  * DEV ONLY: scripted provider for exercising Studio's running UI without an API key.
- * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools (files, lint, render).
+ * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools: in kit mode one generate with a
+ * tiny kit program; otherwise files, lint, render.
  * Prompt words: "slow" (long pauses, for cancelling), "fail" (the run errors), "square" / "portrait" (canvas).
  */
 import type { LlmMessage, LlmProvider, LlmTurnRequest, LlmTurnResult } from './types';
@@ -52,6 +53,52 @@ export function fakeProvider(_key: string, model: string): LlmProvider {
         stop: 'tool_use',
       });
       const [w, h] = /portrait/i.test(text) ? [1080, 1920] : /square/i.test(text) ? [1080, 1080] : [1280, 720];
+      // planner: one storyboard (the toggles come back from the platform as it applies them)
+      if (req.tools.some((t) => t.name === 'submit_storyboard')) {
+        if (step === 0) {
+          await say(req, 'Planning the video. ', ms);
+          const sb = {
+            title: text.slice(0, 40) || 'Fake video',
+            idea: 'One dot that sends out copies of itself.',
+            look: 'Kit default: dark background, two accents.',
+            format: h > w ? 'Short 1080x1920' : w === h ? 'Square 1080x1080' : `Long ${w}x${h}`,
+            seconds: 6,
+            narration: true,
+            music: 'calm',
+            sfx: true,
+            scenes: [
+              { name: 'The dot', beats: [{ picture: 'One big dot in the middle.', motion: 'It grows in from nothing.', say: 'It starts with one dot.', sfx: 'pop' }] },
+              { name: 'Copies', beats: [{ picture: 'The dot and three small copies below it.', motion: 'Three copies come out of the dot and fan out.', say: 'Then it makes three copies.' }, { picture: 'The copies, close up.', motion: 'The camera pushes in on the copies.', say: 'Each one is the same.', words: 'x 3' }] },
+            ],
+          };
+          return { content: [{ type: 'text', text: 'Here is the plan. ' }, ...call('submit_storyboard', sb).content], stop: 'tool_use' };
+        }
+        const msg = 'Storyboard ready. [fake provider, planner]';
+        await say(req, msg, ms);
+        return { content: [{ type: 'text', text: msg }], stop: 'end' };
+      }
+      // kit mode (no file tools offered): one generate with a tiny kit program, then a closing message
+      if (!req.tools.some((t) => t.name === 'write_file')) {
+        if (step === 0) {
+          if (/\bfail\b/i.test(text)) throw new Error('Fake provider: scripted failure');
+          await say(req, 'Writing gen.py with the kit. ', ms);
+          const fmt = w === h ? '"square"' : h > w ? '"short"' : `(${w}, ${h})`;
+          const code = [
+            'from s2v_kit import *',
+            `v = Video(${fmt}, "dark", None)`,
+            'x0, y0, x1, y1 = v.safe',
+            'cx, cy = (x0 + x1) / 2, (y0 + y1) / 2',
+            'v.beat(None, [circle("dot", cx, cy, 60)], hold=1)',
+            'v.beat(None, [circle("dot", cx, cy, 60)] + [emerge(circle("c%d" % i, cx + (i - 1) * 200, cy + 220, 40, "secondary"), "dot", i * 0.06) for i in range(3)], hold=1.2)',
+            'v.beat(None, [circle("dot", cx, cy, 60)] + [circle("c%d" % i, cx + (i - 1) * 200, cy + 220, 40, "secondary") for i in range(3)], hold=1, camera=(cx, cy + 220, 1.6))',
+            'v.build()',
+          ].join('\n');
+          return { content: [{ type: 'text', text: 'Writing gen.py with the kit. ' }, ...call('generate', { code, note: `fake: ${text.slice(0, 60)}` }).content], stop: 'tool_use' };
+        }
+        const msg = 'Done: a dot that sends out three copies, then the camera pushes in on them. [fake provider, kit mode]';
+        await say(req, msg, ms);
+        return { content: [{ type: 'text', text: msg }], stop: 'end' };
+      }
       switch (step) {
         case 0:
           await say(req, 'Let me look at what is in the workspace first. ', ms);

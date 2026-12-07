@@ -50,12 +50,13 @@ export async function buildState(project: Project): Promise<ProjectState> {
   });
   const cfg = configuredProvider();
   const available = cfg !== null;
+  const approved = new Set(msgs.flatMap((m) => (m.kind === 'approve' && m.options?.approves ? [m.options.approves] : [])));
   return {
     project: { id: project.id, title: project.title, origin: project.origin, chatUrl: project.chatUrl },
     agent: { available, provider: cfg?.id ?? null, model: cfg?.model ?? null },
     running: msgs.some((m) => m.role === 'assistant' && m.status === 'running'),
     versions,
-    messages: msgs.map(messageDto),
+    messages: msgs.map((m) => messageDto(m, approved)),
     uploads: ups.map(uploadDto),
   };
 }

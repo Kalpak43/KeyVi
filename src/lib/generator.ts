@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { classify, pathProblem } from './files';
+import { z } from 'zod';
+import { fontSpecSchema, type FontSpec } from './fonts';
 import { KIT_PATH, kitSource } from './kit';
 
 /**
@@ -22,7 +24,7 @@ export const GENERATOR_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_FILES = 300;
 const MAX_OUTPUT_BYTES = 40_000_000;
 const MAX_INPUT_FILE_BYTES = 4_000_000;
-const MAX_LOG_CHARS = 2_000;
+const MAX_LOG_CHARS = 4_000;   // the kit prints its summary, PICTURE CHECK and LAYOUT warnings
 
 export const GENERATOR_HELP =
   'The generator is a Python 3 program (a .py file in the workspace, e.g. gen.py) that builds the deck: it writes deck.html (and subdecks/*.html, CSS…) with plain open(path, "w") at the paths the deck uses, relative to the workspace root. It may import other .py files of the workspace and read its text files (JSON data…); standard library only. It cannot start processes, use the network, or touch files outside the workspace; 30 s limit. Every file it creates or changes becomes part of the workspace. print() output (first 2,000 characters) is returned: print a one-line summary such as "62 keyframes, 95 s".';
@@ -44,8 +46,22 @@ export interface GeneratorRun {
   /** GENERATOR CHECK lines for the model: size, keyframes, expansion and what to fold into helpers and data */
   check: string;
   seconds: number;
+  /** the fonts the kit printed ("fonts for render: [...]"); the render adds them to the fonts the model named */
+  fonts: FontSpec[];
 }
 export class GeneratorError extends Error {}
+
+/** The last "fonts for render: [...]" line the kit printed (read from the whole output, not the shortened log). */
+function printedFonts(stdout: string): FontSpec[] {
+  const m = [...stdout.matchAll(/^fonts for render: (\[.*\])\s*$/gm)].pop();
+  if (!m) return [];
+  try {
+    const r = z.array(fontSpecSchema).safeParse(JSON.parse(m[1]!));
+    return r.success ? r.data : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Runs before the generator: limits, the audit hook, then the generator as __main__. */
 const BOOT = String.raw`
@@ -246,21 +262,26 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
 
     const files: GeneratedFile[] = [];
     let total = 0;
+    let unchanged = 0;
     for (const rel of await walk(dir)) {
       if (rel.endsWith('.py') || rel.endsWith('.pyc')) continue;
       const prob = pathProblem(rel);
       if (prob) throw new GeneratorError(`generator ${genPath} wrote a bad path "${rel}": ${prob}. Nothing was written.`);
       const bytes = await readFile(path.join(dir, rel));
       const text = classify(rel) === 'source' ? bytes.toString('utf8') : null;
-      if (text !== null && before.get(rel) === text) continue; // unchanged input
+      if (text !== null && before.get(rel) === text) {
+        unchanged++; // unchanged input
+        continue;
+      }
       total += bytes.length;
       files.push(text !== null ? { path: rel, content: text, encoding: 'utf8' } : { path: rel, content: bytes.toString('base64'), encoding: 'base64' });
     }
+    if (files.length === 0 && unchanged > 0) throw new GeneratorError(`generator ${genPath} wrote exactly the same files as before: the change did nothing to the video. Change what is on screen (elements, beats, lines), then generate again.${printed}`);
     if (files.length === 0) throw new GeneratorError(`generator ${genPath} ran but created or changed no files: it must write the deck with open(path, "w").${printed}`);
     if (files.length > MAX_OUTPUT_FILES) throw new GeneratorError(`generator ${genPath} wrote ${files.length} files (limit ${MAX_OUTPUT_FILES}); nothing was written.`);
     if (total > MAX_OUTPUT_BYTES) throw new GeneratorError(`generator ${genPath} wrote ${total} bytes (limit ${MAX_OUTPUT_BYTES}); nothing was written.`);
     const code_ = inputs.filter((f) => f.path.endsWith('.py') && f.path !== 's2v_kit.py').map((f) => f.content);
-    return { files, logs, seconds: (Date.now() - started) / 1000, check: generatorCheck(genPath, code_, files, calls) };
+    return { files, logs, seconds: (Date.now() - started) / 1000, check: generatorCheck(genPath, code_, files, calls), fonts: printedFonts(stdout) };
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { FileChips, useFileDrop } from '@/components/FileChips';
+import { RequestToggles, useRequestOptions } from '@/components/RequestToggles';
 import { cn } from '@/lib/utils';
 
 const SIZES = [
@@ -23,6 +24,7 @@ export function HomeComposer() {
   const [files, setFiles] = useState<File[]>([]);
   const [size, setSize] = useState('1920x1080');
   const [busy, setBusy] = useState(false);
+  const [options, setOptions] = useRequestOptions();
   const input = useRef<HTMLInputElement>(null);
   const addFiles = (fs: File[]) => setFiles((cur) => [...cur, ...fs]);
   const drop = useFileDrop(addFiles);
@@ -34,6 +36,9 @@ export function HomeComposer() {
       const form = new FormData();
       form.set('prompt', prompt.trim());
       form.set('size', size);
+      form.set('narration', options.narration ? '1' : '0');
+      form.set('sound', options.sound ? '1' : '0');
+      form.set('plan', options.plan ? '1' : '0');
       for (const f of files) form.append('files', f);
       const { id } = await api.createProject(form);
       router.push(`/projects/${id}`);
@@ -92,10 +97,11 @@ export function HomeComposer() {
             ))}
           </SelectContent>
         </Select>
+        <RequestToggles value={options} onChange={setOptions} />
         <span className="ml-auto hidden text-xs text-muted-foreground sm:block">⌘/Ctrl + Enter</span>
         <Button onClick={() => void submit()} disabled={!prompt.trim() || busy}>
           {busy ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
-          {busy ? 'Starting…' : 'Create video'}
+          {busy ? 'Starting…' : options.plan ? 'Plan video' : 'Create video'}
         </Button>
       </div>
     </div>

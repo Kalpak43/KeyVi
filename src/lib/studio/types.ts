@@ -34,6 +34,41 @@ export type AgentEvent =
     }
   | { t: 'version'; number: number; status: 'rendered' | 'failed' }
   | { t: 'pickup'; ids: number[] }; // requests sent with "Send now" and added to the running job
+/** Composer toggles sent with a request. */
+export interface RequestOptions {
+  narration: boolean; // a narrated voice-over
+  sound: boolean; // music and sound effects
+  plan: boolean; // a new video starts with a storyboard to approve
+}
+export const DEFAULT_OPTIONS: RequestOptions = { narration: true, sound: true, plan: true };
+
+/** One picture change of the storyboard. */
+export interface StoryboardBeat {
+  picture: string; // what is on screen (things, where)
+  motion: string; // the change the viewer sees (the verb), camera included
+  say?: string; // the narration line (narration on)
+  words?: string; // on-screen words, if any (a name, a number)
+  sfx?: string; // a sound effect name, if any
+}
+/** The planner's plan of a video, approved by the user before the builder starts. */
+export interface Storyboard {
+  title: string;
+  idea: string; // the one visual idea that carries the film
+  look: string; // palette, type, feel, in words
+  format: string; // e.g. "Short 1080x1920"
+  seconds: number; // estimated length
+  narration: boolean;
+  music: string | null; // a mood ("curious", "calm") or null
+  sfx: boolean;
+  scenes: { name: string; beats: StoryboardBeat[] }[];
+  /** the draft: one frame per beat in order (null where none), set once the silent draft has rendered */
+  frames?: (string | null)[];
+  /** why frames and beats may not line up, or why there are no frames */
+  draftNote?: string;
+  /** bucket key of the draft gen.py the frames come from (the builder starts from it on approval) */
+  draftKey?: string;
+}
+
 export interface MessageDTO {
   id: number;
   role: 'user' | 'assistant';
@@ -48,6 +83,11 @@ export interface MessageDTO {
   versionNumbers: number[];
   /** assistant messages run in Studio: tokens and cost of the run */
   usage: StoredUsage | null;
+  kind: 'storyboard' | 'approve' | null;
+  options: Partial<RequestOptions> | null;
+  storyboard: Storyboard | null;
+  /** kind 'storyboard': true once the user approved it (an 'approve' message points at it) */
+  approved?: boolean;
   error: string | null;
   createdAt: string;
   finishedAt: string | null; // assistant messages that are done/failed/cancelled: when the run ended

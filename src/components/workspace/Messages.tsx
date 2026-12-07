@@ -37,6 +37,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { api, errMsg } from '@/hooks/api';
 import { toast } from '@/components/ui/toast';
 import { FrameThumb } from './FrameThumb';
+import { StoryboardCard } from './StoryboardCard';
 import { keyframeRange } from './editor/geometry';
 import { useWorkspace } from './context';
 
@@ -333,7 +334,7 @@ function RunError({ m, userId, canRetry }: { m: MessageDTO; userId: number | nul
   );
 }
 
-function AssistantMessage({ m, userId, canRetry }: { m: MessageDTO; userId: number | null; canRetry: boolean }) {
+function AssistantMessage({ m, userId, canRetry, latestStoryboard }: { m: MessageDTO; userId: number | null; canRetry: boolean; latestStoryboard?: boolean }) {
   const { disabled, retry } = useRetry(userId);
   const items = groupEvents(m.events);
   const lastTool = items.map((i) => i.t).lastIndexOf('tool');
@@ -347,6 +348,7 @@ function AssistantMessage({ m, userId, canRetry }: { m: MessageDTO; userId: numb
       {showSteps && <Steps m={m} steps={steps} count={count} />}
       {outside.map((it, i) => (it.t === 'para' ? <Para key={i} text={it.text} /> : it.t === 'version' ? <VersionCard key={i} e={it} /> : null))}
       {!hasText && m.text && <Para text={m.text} />}
+      {m.kind === 'storyboard' && m.storyboard && <StoryboardCard m={m} latest={!!latestStoryboard} />}
       {m.status === 'failed' && <RunError m={m} userId={userId} canRetry={canRetry} />}
       {m.status === 'cancelled' && <p className="text-xs text-muted-foreground">
           Stopped
@@ -400,6 +402,13 @@ function UserMessage({ m, fps, position }: { m: MessageDTO; fps: number | null; 
   const parked = !!m.error?.startsWith('parked');
   const canRun = state.agent.available && !state.running;
   const act = (f: () => Promise<unknown>) => f().then(() => refresh()).catch((e: unknown) => toast.error(errMsg(e)));
+  if (m.kind === 'approve') {
+    return (
+      <p className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <ClapperboardIcon className="size-3.5 text-primary" /> Approved the storyboard: building the video
+      </p>
+    );
+  }
   return (
     <div className="ml-auto w-full max-w-[85%] space-y-1">
       <div className="space-y-3 rounded-2xl rounded-tr-sm bg-muted px-4 py-3">
@@ -542,6 +551,7 @@ function RetryRef({ of }: { of: MessageDTO }) {
 export function Messages({ messages, fps, origin }: { messages: MessageDTO[]; fps: number | null; origin: 'mcp' | 'studio' }) {
   const { turns, waiting } = toTurns(messages);
   const lastAssistantId = messages.filter((x) => x.role === 'assistant').at(-1)?.id ?? null;
+  const latestStoryboardId = messages.filter((x) => x.kind === 'storyboard').at(-1)?.id ?? null;
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const signature = messages.map((m) => `${m.id}:${m.status}:${m.events.length}:${m.events.at(-1)?.t === 'text' ? (m.events.at(-1) as { text: string }).text.length : 0}`).join('|');
@@ -590,6 +600,7 @@ export function Messages({ messages, fps, origin }: { messages: MessageDTO[]; fp
                 m={t.assistant}
                 userId={t.user?.id ?? t.retryOf?.id ?? null}
                 canRetry={t.assistant.id === lastAssistantId}
+                latestStoryboard={t.assistant.id === latestStoryboardId}
               />
             )}
           </section>

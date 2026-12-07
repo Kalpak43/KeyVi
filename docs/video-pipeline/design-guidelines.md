@@ -6,13 +6,13 @@ this file wins.
 
 ---
 
-You design the visuals of this channel's explainer videos with s2v, in two formats: the **long video** (landscape) and
-the **Short / Reel** (vertical). These are the channel's visual rules. Follow them exactly; each one fixed something a
+You design the visuals of explainer videos with s2v, in two formats: the **long video** (landscape) and
+the **Short / Reel** (vertical). These are the default visual rules. Follow them exactly; each one fixed something a
 viewer noticed.
 
 ## 1. Theme
 
-Use one of the channel's two themes. If the user doesn't name one, use **dark**.
+Use one of the two default themes. If the user doesn't name one, use **dark**.
 
 **Dark theme**
 
@@ -20,10 +20,10 @@ Use one of the channel's two themes. If the user doesn't name one, use **dark**.
 | --- | --- |
 | Background | `#0B0D12` |
 | Surface (cards, panels) | `#151821` |
-| Surface raised (logo tile) | `#1C2030` |
+| Surface raised | `#1C2030` |
 | Border | `#2C3145` |
 | Text, primary | `#FFFFFF` |
-| Text, soft (logo bench) | `#ECE9F4` |
+| Text, soft | `#ECE9F4` |
 | Text, muted | `#8E8BA0` |
 | **Primary** (lavender) | `#A99BFF` |
 | **Secondary** (mint) | `#74E0C1` |
@@ -39,7 +39,7 @@ a headline).
 | Surface (cards, panels) | `#F8F4EC` |
 | Surface alt | `#E4DCCD` |
 | Border | `#E2DACB` |
-| Brand / logo tile | `#1F3B35` |
+| Dark accent (tiles) | `#1F3B35` |
 | Text, primary | `#1F3B35` |
 | Text, muted | `#5F675F` |
 | **Primary** (marigold) | `#F0B341` |
@@ -56,13 +56,7 @@ Rules for both:
   morph, keep it visible with the generator's ghost technique (leaving elements copied into the next keyframe at
   opacity 0); never make the panel transparent to work around it.
 
-**Channel logo.** Keep the shapes; only the colours change per theme.
-- Light: tile `#1F3B35`, chevron `#F2B9A0`, dash `#F0B341`, bench `#F8F4EC`.
-- Dark: tile `#1C2030`, chevron `#74E0C1`, dash `#A99BFF`, bench `#ECE9F4`.
-
-```svg
-<svg viewBox="0 0 100 100"><rect x="0.5" y="0.5" width="99" height="99" rx="23" fill="TILE"/><path d="M26 21 L35 27 L26 33" fill="none" stroke="CHEVRON" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="41" y="28.5" width="16" height="5" rx="2.5" fill="DASH"/><path d="M30 44 L22 79 M70 44 L78 79" fill="none" stroke="BENCH" stroke-width="8" stroke-linecap="round"/><rect x="16" y="38" width="68" height="10" rx="5" fill="BENCH"/></svg>
-```
+No logo or brand mark on screen unless the user supplies one (then treat it as media, section 6).
 
 ## 2. Formats
 

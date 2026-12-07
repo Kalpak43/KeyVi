@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2Icon, SparklesIcon } from 'lucide-react';
+import { ClapperboardIcon, Loader2Icon, SparklesIcon } from 'lucide-react';
 import { useWorkspace } from './context';
 
 /** Shown while a brand-new project has no version yet. */
@@ -14,15 +14,24 @@ export function GeneratingState() {
   const pending = !!pendingMsg;
   const parked = !!pendingMsg?.error?.startsWith('parked');
   const failed = last?.role === 'assistant' && last.status === 'failed';
+  // a finished planner run: the storyboard waits for the user's approval in the conversation
+  const planning = last?.role === 'assistant' && last.status === 'running' && !last.storyboard && state.messages.some((m) => m.role === 'user' && m.options?.plan) && !state.messages.some((m) => m.kind === 'approve');
+  const drawing = last?.role === 'assistant' && last.status === 'running' && !!last.storyboard;
+  const review = last?.role === 'assistant' && last.kind === 'storyboard' && last.status === 'done' && !last.approved;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-5 p-8 text-center">
       <div className="relative aspect-video w-full max-w-md overflow-hidden rounded-xl border bg-muted">
-        {!pending && !failed && <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-primary/10 via-transparent to-primary/10" />}
+        {!pending && !failed && !review && <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-primary/10 via-transparent to-primary/10" />}
         <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">
-          {pending ? <SparklesIcon className="size-8" /> : <Loader2Icon className={failed ? 'hidden' : 'size-8 animate-spin'} />}
+          {review ? <ClapperboardIcon className="size-8 text-primary" /> : pending ? <SparklesIcon className="size-8" /> : <Loader2Icon className={failed ? 'hidden' : 'size-8 animate-spin'} />}
         </div>
       </div>
-      {pending ? (
+      {review ? (
+        <div className="max-w-md space-y-1">
+          <p className="font-medium">Storyboard ready</p>
+          <p className="text-sm text-muted-foreground">Look it over in the conversation: approve it to build the video, or reply with what to change.</p>
+        </div>
+      ) : pending ? (
         <div className="max-w-md space-y-1">
           <p className="font-medium">{parked ? 'Saved · no model connected' : 'Waiting for a Claude chat'}</p>
           <p className="text-sm text-muted-foreground">
@@ -40,7 +49,7 @@ export function GeneratingState() {
         </div>
       ) : (
         <div className="max-w-md space-y-1">
-          <p className="font-medium">Making your video…</p>
+          <p className="font-medium">{drawing ? 'Drawing the storyboard frames…' : planning ? 'Planning your video…' : 'Making your video…'}</p>
           <p className="line-clamp-2 min-h-5 text-sm text-muted-foreground">{activity ?? 'Starting'}</p>
         </div>
       )}

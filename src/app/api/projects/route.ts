@@ -26,6 +26,10 @@ export async function POST(req: Request) {
   const fps = fpsRaw ? z.coerce.number().int().safeParse(fpsRaw) : undefined;
   if (fps && (!fps.success || ![24, 25, 30, 60].includes(fps.data))) return fail(400, 'fps must be 24, 25, 30 or 60.');
 
+  // composer toggles: "0" turns one off (missing = on)
+  const flag = (k: string) => form.get(k) !== '0';
+  const options = { narration: flag('narration'), sound: flag('sound'), plan: flag('plan') };
+
   const files = form.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
   for (const f of files) if (f.size > MAX_UPLOAD_BYTES) return fail(400, `${f.name} is larger than 25 MB.`);
 
@@ -37,7 +41,7 @@ export async function POST(req: Request) {
   }
   const canvasNote = [size ? `canvas ${size}` : '', fps?.success ? `${fps.data} fps` : ''].filter(Boolean).join(', ');
   const available = configuredProvider() !== null;
-  const msg = await createUserMessage({ projectId: project.id, text: available || !canvasNote ? prompt : `${prompt}\n\n(Use ${canvasNote}.)`, annotations: null, baseVersion: null, target: available ? 'studio' : 'mcp', error: available ? null : PARKED });
+  const msg = await createUserMessage({ projectId: project.id, text: available || !canvasNote ? prompt : `${prompt}\n\n(Use ${canvasNote}.)`, annotations: null, baseVersion: null, target: available ? 'studio' : 'mcp', error: available ? null : PARKED, options });
   void setTitle;
   if (available) {
     try {
@@ -47,6 +51,7 @@ export async function POST(req: Request) {
         text: canvasNote ? `${prompt}\n\n(Use ${canvasNote}.)` : prompt,
         annotations: null,
         baseVersion: null,
+        options,
       });
     } catch (e) {
       console.error('[studio] could not start generation', e);

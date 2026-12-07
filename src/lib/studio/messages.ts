@@ -1,9 +1,9 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { messages } from '@/db/schema';
-import type { MessageRow, StoredAnnotation, StoredEvent, StoredUsage } from '@/db/schema';
+import type { MessageRow, StoredAnnotation, StoredEvent, StoredOptions, StoredStoryboard, StoredUsage } from '@/db/schema';
 import { db } from '../db';
 import { publicUrl } from '../storage';
-import type { MessageDTO, ResolvedAnnotation } from './types';
+import { DEFAULT_OPTIONS, type MessageDTO, type RequestOptions, type ResolvedAnnotation } from './types';
 
 export function annotationDto(a: StoredAnnotation): ResolvedAnnotation {
   return {
@@ -19,7 +19,13 @@ export function annotationDto(a: StoredAnnotation): ResolvedAnnotation {
   };
 }
 
-export function messageDto(m: MessageRow): MessageDTO {
+/** A request's toggles with the defaults filled in. */
+export function optionsOf(m: Pick<MessageRow, 'options'> | null | undefined): RequestOptions {
+  return { ...DEFAULT_OPTIONS, ...Object.fromEntries(Object.entries(m?.options ?? {}).filter(([k, v]) => k in DEFAULT_OPTIONS && typeof v === 'boolean')) };
+}
+
+/** `approvedIds`: storyboard messages that an 'approve' message points at (the state passes them). */
+export function messageDto(m: MessageRow, approvedIds?: Set<number>): MessageDTO {
   return {
     id: m.id,
     role: m.role,
@@ -32,6 +38,10 @@ export function messageDto(m: MessageRow): MessageDTO {
     events: m.events ?? [],
     versionNumbers: m.versionNumbers ?? [],
     usage: m.usage ?? null,
+    kind: m.kind ?? null,
+    options: m.options ?? null,
+    storyboard: m.storyboard ?? null,
+    ...(m.kind === 'storyboard' ? { approved: approvedIds?.has(m.id) ?? false } : {}),
     error: m.error,
     createdAt: m.createdAt.toISOString(),
     // assistant rows are written last when a run ends, so updated_at is the end time
@@ -61,6 +71,8 @@ export async function createUserMessage(input: {
   target: 'studio' | 'mcp';
   /** 'parked' marker: a request stored only because no model was configured (see PARKED) */
   error?: string | null;
+  options?: StoredOptions | null;
+  kind?: 'approve' | null;
 }): Promise<MessageRow> {
   const [row] = await db()
     .insert(messages)
@@ -73,6 +85,8 @@ export async function createUserMessage(input: {
       target: input.target,
       status: input.status ?? (input.target === 'mcp' ? 'pending' : 'done'),
       error: input.error ?? null,
+      options: input.options ?? null,
+      kind: input.kind ?? null,
     })
     .returning();
   return row;
@@ -95,6 +109,8 @@ export async function updateMessage(
     versionNumbers: number[];
     usage: StoredUsage;
     error: string | null;
+    kind: 'storyboard';
+    storyboard: StoredStoryboard;
   }>,
 ): Promise<void> {
   await db()

@@ -1,12 +1,14 @@
 import { z } from 'zod';
-import { addGoogleFonts, FONTS_CSS_PATH, FontError, fontsSchema } from '../fonts';
+import { addGoogleFonts, FONTS_CSS_PATH, FontError, fontsSchema, mergeFonts, type FontSpec } from '../fonts';
 import { isImage } from '../files';
 import { artifactOf, getVersion, latestVersion } from '../projects';
 import { renderAndStore } from '../render';
 import * as s2v from '../s2v';
 import { projectUrl, versionUrl } from '../projects';
 import type { LlmTool } from './llm/types';
-import { extractFrames, loadPlan, videoKeyOf } from './timeline';
+import type { RequestOptions } from './types';
+import { extractFrames, loadPlan, videoKeyOf, type PlanLite } from './timeline';
+import { publicUrl, putObject } from '../storage';
 import type { Diagnostic, StoredAnnotation } from '@/db/schema';
 import { summariseDiagnostics } from '../diagnostics';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator } from '../generator';
@@ -37,6 +39,10 @@ export interface ToolContext {
   signal: AbortSignal;
   /** the annotations of the request being worked on (render shows their frames again after the change) */
   annotations?: StoredAnnotation[] | null;
+  /** the request's toggles: with narration or sound off, the deck's voice or music and effects are removed before rendering */
+  options?: RequestOptions;
+  /** a storyboard draft: generate builds silently, renders a small preview (no version) and hands one frame per beat to onFrames */
+  draft?: { beats: number; prefix: string; onFrames: (frames: (string | null)[], note: string) => Promise<void> };
 }
 
 const fontsInput = {
@@ -187,8 +193,45 @@ export const TOOLS: LlmTool[] = [
   },
 ];
 
+/**
+ * The tools of a kit video (every new video, and changes to a video whose gen.py uses s2v_kit): gen.py is the whole
+ * video, so the agent only writes or edits it (generate), looks closer at a render, and lists voices on request.
+ */
+const KIT_TOOL_NAMES = new Set(['generate', 'contact_sheet', 'get_frames', 'list_voices']);
+export const KIT_TOOLS: LlmTool[] = TOOLS.filter((t) => KIT_TOOL_NAMES.has(t.name)).map((t) => {
+  if (t.name === 'generate') {
+    return {
+      name: 'generate',
+      description:
+        'gen.py is the whole video. Write it (first call: `code` = the whole program) or change it (later: `edits`, exact replacements, never the whole program again), then the platform runs it with s2v_kit, renders a NEW version and returns: the kit summary, PICTURE CHECK, LAYOUT warnings, the verify line and the contact sheet. One call per cycle. A build error returns the traceback and keeps your code and edits. `render: false` only builds and checks (no version).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: 'The whole gen.py: only to create it.' },
+          edits: {
+            type: 'array',
+            description: 'Changes to gen.py, applied in order: old_string must match exactly once (copy it from gen.py) unless replace_all. If any edit does not match, nothing is changed or run.',
+            items: {
+              type: 'object',
+              properties: { old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } },
+              required: ['old_string', 'new_string'],
+            },
+          },
+          note: { type: 'string', description: 'One line saying what this version is or changes.' },
+          render: { type: 'boolean', description: 'false: build and check only, no render (default true).' },
+        },
+        required: ['note'],
+      },
+    };
+  }
+  if (t.name === 'list_voices') {
+    return { ...t, description: 'The narration voices. Only when the user asks for a particular voice: then Video(voice="<name>").' };
+  }
+  return t;
+});
+
 const ok = (text: string, detail?: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: false, detail });
-const err = (text: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: true, detail: text.slice(0, 200) });
+const err = (text: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: true, detail: text });
 
 const fmtDiag = (ds: Diagnostic[], code?: string) => summariseDiagnostics(ds, { code, lintTool: 'lint' });
 
@@ -281,7 +324,7 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
       case 'lint': {
         const a = z.object({ fonts: fontsSchema, code: z.string().optional() }).parse(rawInput ?? {});
         if (!ws.has(ws.entry)) return err(`entry "${ws.entry}" does not exist in the workspace.`);
-        const { files, audio } = await deckFor(ws, a.fonts);
+        const { files, audio } = await deckFor(ws, a.fonts, false, ctx.options);
         const r = await s2v.lintDeck({ entry: ws.entry, files, options: undefined });
         return {
           parts: [{ type: 'text', text: `${audio ? `${audio}\n\n` : ''}${r.errors} error(s), ${r.warnings} warning(s)${r.errors ? ' (the deck would not render)' : ''}\n\n${fmtDiag(r.diagnostics, a.code)}` }],
@@ -315,7 +358,8 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         if (gen && changed) gen.report = `${changed}\n${gen.report}`;
         let genHead = gen ? `${gen.report}\n\n` : '';
         if (!ws.has(ws.entry)) return err(`${genHead}entry "${ws.entry}" does not exist in the workspace. ${gen ? 'The generator must write it, or pass entry.' : 'Write it first or pass entry.'}`);
-        const { files, audio } = await deckFor(ws, a.fonts, true);
+        if (ctx.draft) return draftFrames(ctx, ctx.draft, genHead, mergeFonts(a.fonts, gen?.fonts));
+        const { files, audio } = await deckFor(ws, mergeFonts(a.fonts, gen?.fonts), true, ctx.options);
         if (audio) genHead += `${audio}\n\n`;
         // check first, so a deck with errors costs no version (and the model needs no separate lint call)
         const pre = await s2v.lintDeck({ entry: ws.entry, files, options: undefined });
@@ -463,7 +507,7 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
 }
 
 /** Run a generator on the workspace's files and write its output into the workspace (nothing on failure). */
-async function generate(ws: Workspace, genPath: string): Promise<{ report: string } | { error: string }> {
+async function generate(ws: Workspace, genPath: string): Promise<{ report: string; fonts: FontSpec[] } | { error: string }> {
   if (!ws.has(genPath)) return { error: `no such generator: ${genPath}. Pass the program as code to create it.` };
   try {
     const run = await runGenerator(genPath, await ws.deckFiles((p) => !ws.isText(p)));
@@ -474,11 +518,34 @@ async function generate(ws: Workspace, genPath: string): Promise<{ report: strin
     }
     ws.dirty = true;
     const notes = await Promise.all(run.files.filter((f) => f.encoding === 'utf8').slice(0, 4).map((f) => slideIdsNote(ws, f.path)));
-    return { report: generatorReport(genPath, run) + notes.join('') };
+    return { report: generatorReport(genPath, run) + notes.join(''), fonts: run.fonts };
   } catch (e) {
     if (e instanceof GeneratorError) return { error: `${e.message}\nFix it: call generate again with edits to ${genPath}.` };
     throw e;
   }
+}
+
+/** 1-based line numbers where `needle` starts in `text`. */
+function lineNumbers(text: string, needle: string): number[] {
+  const out: number[] = [];
+  for (let i = text.indexOf(needle); i >= 0 && out.length < 10; i = text.indexOf(needle, i + 1)) out.push(text.slice(0, i).split('\n').length);
+  return out;
+}
+
+/**
+ * For an edit that did not match: the current lines around where it was probably meant to go (the first line of
+ * old_string that is still in the file, compared without indentation), so the model can copy them exactly.
+ */
+function nearText(text: string, oldString: string): string {
+  const lines = text.split('\n');
+  for (const probe of oldString.split('\n').map((l) => l.trim()).filter((l) => l.length >= 8)) {
+    const at = lines.findIndex((l) => l.trim() === probe || l.includes(probe));
+    if (at < 0) continue;
+    const from = Math.max(0, at - 4);
+    const to = Math.min(lines.length, at + Math.max(8, oldString.split('\n').length + 4));
+    return ` The current lines ${from + 1}-${to} (around where it probably belongs):\n${lines.slice(from, to).join('\n')}\n`;
+  }
+  return '';
 }
 
 /** Create the generator from `code`, or apply `edits` to it; all edits apply or none. Returns a one-line note. */
@@ -498,8 +565,8 @@ async function changeGenerator(
     const n = e.old_string ? text.split(e.old_string).length - 1 : 0;
     const which = `edit ${i + 1} of ${edits.length}`;
     if (!e.old_string) return { error: `${which}: old_string is empty. Nothing was changed or run.` };
-    if (n === 0) return { error: `${which}: old_string not found in ${genPath}${code !== undefined ? ' (after code)' : ''}. Copy it exactly (read_file ${genPath} if unsure). Nothing was changed or run.` };
-    if (n > 1 && !e.replace_all) return { error: `${which}: old_string occurs ${n} times in ${genPath}; add context or set replace_all. Nothing was changed or run.` };
+    if (n === 0) return { error: `${which}: old_string not found in ${genPath}${code !== undefined ? ' (after code)' : ''}. Copy it exactly from the current text.${nearText(text, e.old_string)} Nothing was changed or run.` };
+    if (n > 1 && !e.replace_all) return { error: `${which}: old_string occurs ${n} times in ${genPath} (lines ${lineNumbers(text, e.old_string).join(', ')}); add context or set replace_all. Nothing was changed or run.` };
     text = e.replace_all ? text.split(e.old_string).join(e.new_string) : text.replace(e.old_string, () => e.new_string);
   }
   ws.write(genPath, text);
@@ -508,10 +575,68 @@ async function changeGenerator(
 }
 
 /** The files to lint or render: workspace + Google Fonts (withFonts) + the sound the deck asks for (Phase 9), with its summary line. */
-async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, remember = false): Promise<{ files: DeckFile[]; audio: string }> {
+async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, remember = false, options?: RequestOptions): Promise<{ files: DeckFile[]; audio: string }> {
   const fx = await expandEffects(await withFonts(ws, fonts, remember));
-  const r = await prepareAudio(ws.entry, fx.files as DeckFile[]);
+  const r = await prepareAudio(ws.entry, muteDeck(fx.files as DeckFile[], options));
   return { files: r.files, audio: [fx.report, r.summary].filter(Boolean).join('\n') };
+}
+
+/**
+ * A storyboard draft: the deck rendered silently with short holds (no audio is made, no version is stored), then the middle of
+ * each keyframe's hold as one frame per storyboard beat, stored under the storyboard's prefix in the bucket.
+ */
+async function draftFrames(ctx: ToolContext, d: NonNullable<ToolContext['draft']>, head: string, fonts: z.infer<typeof fontsSchema>): Promise<ToolOutcome> {
+  const ws = ctx.ws;
+  const fx = await expandEffects(await withFonts(ws, fonts, true));
+  const files = muteDeck(fx.files as DeckFile[], { narration: false, sound: false, plan: false });
+  const pre = await s2v.lintDeck({ entry: ws.entry, files });
+  if (pre.errors > 0) return { parts: [{ type: 'text', text: `${head}The draft has ${pre.errors} error(s):\n\n${fmtDiag(pre.diagnostics)}\n\nFix them with edits.` }], isError: true, detail: `${pre.errors} lint errors` };
+  // full canvas size (--size changes the canvas, it does not scale); short holds keep it quick, frames are scaled on extraction
+  const r = await s2v.renderDeck({ entry: ws.entry, files, options: { hold: 0.6 } }, { count: 12, columns: 6, width: 220 });
+  if (!r.ok) return { parts: [{ type: 'text', text: `${head}The draft did not render (${r.stage}): ${r.message}\n\n${fmtDiag(r.diagnostics)}` }], isError: true, detail: `draft ${r.stage} failed` };
+  const art = (n: string) => r.artifacts.find((a) => a.name === n);
+  const plan = JSON.parse(Buffer.from(art('plan.json')!.data, 'base64').toString('utf8')) as PlanLite;
+  const videoKey = `${d.prefix}/draft.mp4`;
+  await putObject(videoKey, Buffer.from(art('video.mp4')!.data, 'base64'), 'video/mp4');
+  const holds = new Map(plan.segments.filter((s) => s.type === 'hold').map((s) => [s.slide, s] as const));
+  const mids = plan.clips.map((c) => {
+    const hold = holds.get(c.slide);
+    return hold ? hold.startFrame + Math.floor(hold.frames / 2) : Math.max(c.startFrame, c.endFrame - 1);
+  });
+  const imgs = await extractFrames(videoKey, mids, 540);
+  const stamp = Date.now();
+  const urls = await Promise.all(
+    mids.map(async (f, i) => {
+      const png = imgs.get(f);
+      if (!png) return null;
+      const key = `${d.prefix}/frame-${stamp}-${i + 1}.png`;
+      await putObject(key, png, 'image/png');
+      return publicUrl(key);
+    }),
+  );
+  const n = urls.length;
+  const note = n === d.beats ? '' : `The storyboard has ${d.beats} beats but the draft has ${n} keyframes, so frames and beats do not line up: one v.beat per numbered beat.`;
+  await d.onFrames(urls, note);
+  const sheet = art('sheet.png');
+  return {
+    parts: [
+      { type: 'text', text: `${head}Draft rendered silently (no version) and ${n} frames attached to the storyboard for the user.${note ? ` ${note}` : ''}` },
+      ...(sheet ? [{ type: 'image' as const, mediaType: 'image/png', data: sheet.data }] : []),
+    ],
+    isError: false,
+    detail: `draft: ${n} frames for ${d.beats} beats`,
+  };
+}
+
+/**
+ * The request's audio toggles, enforced on the deck itself: narration off removes the spoken lines (data-say, data-take,
+ * data-voice), sound off removes music and effects (data-music, data-sfx), whatever the model wrote.
+ */
+function muteDeck(files: DeckFile[], o?: RequestOptions): DeckFile[] {
+  if (!o || (o.narration && o.sound)) return files;
+  const attrs = [...(o.narration ? [] : ['say', 'take', 'voice']), ...(o.sound ? [] : ['music', 'sfx'])].join('|');
+  const re = new RegExp(`\\s+data-(?:${attrs})(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?(?=[\\s/>])`, 'g');
+  return files.map((f) => (f.encoding !== 'base64' && /\.html?$/i.test(f.path) ? { ...f, content: f.content.replace(re, '') } : f));
 }
 
 /** Workspace files + requested Google Fonts. A stale fonts/fonts.css is replaced by the generated one. */
