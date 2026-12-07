@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
 import { messages } from '@/db/schema';
 import type { MessageRow, StoredAnnotation, StoredEvent, StoredUsage } from '@/db/schema';
@@ -136,12 +138,45 @@ Rules:
 
 `;
 
+// ------------------------------------------------------------- house style
+// The motion-design system prompt, the skill and the design guidelines (docs/video-pipeline), read from disk and
+// re-read when a file changes, so editing them changes the agent without a restart.
+const HOUSE_DOCS: [string, string][] = [
+  ['MOTION DESIGN: HOW TO THINK', 'system-prompt.md'],
+  ['MOTION DESIGN SKILL: RECIPES AND TIMINGS', 'skill/SKILL.md'],
+  ['DESIGN GUIDELINES: THE CHANNEL LOOK', 'design-guidelines.md'],
+];
+const houseFiles = new Map<string, { mtimeMs: number; text: string }>();
+function houseDoc(name: string): string {
+  const file = path.join(process.cwd(), 'docs', 'video-pipeline', name);
+  try {
+    const mtimeMs = statSync(file).mtimeMs;
+    const hit = houseFiles.get(name);
+    if (hit && hit.mtimeMs === mtimeMs) return hit.text;
+    const text = readFileSync(file, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+    houseFiles.set(name, { mtimeMs, text });
+    return text;
+  } catch {
+    return '';   // a missing doc only removes its section
+  }
+}
+
+const DEFAULT_PALETTE = `DEFAULT LOOK (when the user names no palette, theme or brand colours): use the channel's DARK theme from the design guidelines above: background #0B0D12, surfaces #151821 / #1C2030, border #2C3145, text #FFFFFF, soft text #ECE9F4, muted text #8E8BA0, primary (lavender) #A99BFF for "this, now", secondary (mint) #74E0C1 for the system doing work; fonts Space Grotesk (500, 700) and JetBrains Mono (500, only for real code or commands, sparingly). Use the LIGHT theme instead (background #EFE9DF, surfaces #F8F4EC / #E4DCCD, border #E2DACB, text #1F3B35, muted #5F675F, primary marigold #F0B341, secondary peach #F2B9A0, accent rust #B4532E) when the user asks for light, a whiteboard or paper look. Only these colours, no extra glows, gradients or neon. When the user does give colours, a palette, a theme or brand assets, theirs win and these do not apply. The colours in the generator example above are only an example of the code's shape.`;
+
+function houseStyle(): string {
+  const parts = HOUSE_DOCS.map(([title, file]) => {
+    const text = houseDoc(file);
+    return text ? `${title}\n\n${text}` : '';
+  }).filter(Boolean);
+  return [...parts, DEFAULT_PALETTE].join('\n\n---\n\n') + '\n\n---\n\n';
+}
+
 let guideCache: { at: number; text: string } | null = null;
 async function systemPrompt(): Promise<string> {
   if (!guideCache || Date.now() - guideCache.at > 10 * 60_000) {
     guideCache = { at: Date.now(), text: await s2v.guide() };
   }
-  return PREAMBLE + guideCache.text;
+  return PREAMBLE + houseStyle() + guideCache.text;
 }
 
 // ----------------------------------------------------------------- history

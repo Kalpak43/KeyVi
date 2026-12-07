@@ -15,6 +15,7 @@ COPY --chown=node:node drizzle ./drizzle
 COPY --chown=node:node audio-library ./audio-library
 # The one-shot house-style kit and its recipe (src/mcp/server.ts: s2v_kit.py in every generator run, get_video_recipe).
 COPY --chown=node:node kit ./kit
+COPY --chown=node:node docs/video-pipeline ./docs/video-pipeline
 USER node
 EXPOSE 3000
 # Migrations run on start (instrumentation.ts).
