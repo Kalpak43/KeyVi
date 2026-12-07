@@ -9,6 +9,7 @@ import { annotationImages, describeAnnotations, spanLegend } from './annotations
 import { buildContactSheet, sheetLegend } from './sheet';
 import { getVersion, latestVersion } from '../projects';
 import { getProvider, type LlmProvider } from './llm';
+import { recipe } from '../kit';
 import type { LlmMessage, LlmPart, LlmToolResultPart } from './llm/types';
 import { claimForRun, createAssistantMessage, listMessages, requeue, setPickedVersions, steerToQueue, takeSteer, updateMessage } from './messages';
 import { executeTool, summarise, TOOLS } from './tools';
@@ -86,6 +87,8 @@ STORY, SCRIPT, PICTURE: videos are narrated (unless the user asks for no voice).
 3. Picture: each beat's state shows exactly what its line says, at that moment. Split a sentence across beats when the picture should change mid-sentence ("We visit A," / "then B," / "then C.").
 In the deck: data-say="<line>" on each narrated keyframe; data-take on the first keyframe of each scene; NO data-duration on narrated keyframes (the voice sets the timing: a keyframe's transition starts as its line starts and it stays until its line ends; a duration there is only a minimum). Silent beats get a data-duration. data-sfx="<name>" on what arrives or changes (pop, whoosh, click, tick, ding, success, error, rise, drop, type, count, snap, slide, swoosh-soft; at most one per beat, not every beat). One data-music="<mood>" on the deck root. data-voice only if the user asks for a voice (list_voices). The render result has one audio line; you never need to listen.
 Motion while the narrator speaks comes from transitions (they play during the line), sub-decks, media and drawing lines; plan it: the narration keeps going, so give every line something to look at.
+
+BUILD NEW VIDEOS WITH THE KIT. Every generator can \`from s2v_kit import *\`: the kit (its RECIPE is below) draws, lays out, times and animates everything (text sizes and the safe area are checked, transitions and the order things arrive in are chosen for you, lines grow, effects play once, beats wait for writing, sound effects and music are added). For every NEW video write gen.py with the kit, following the RECIPE (brief, story chain, narration, visual plan, motion design): you describe what is on screen and what is said, the kit does the rest. Set the look the user asks for through Video(): format (the canvas you are given: 1080x1920 is "short", 1920x1080 "long", 1080x1080 "square", anything else (width, height)), theme (a palette as a dict of colour roles), fonts, texture, radius, music, sfx, new_screen; with no look requested keep the defaults (the house style). Anything the blocks can't draw goes in raw() (your own HTML or SVG) or css=, still inside the kit. In generate pass fonts = exactly the list the build prints ("fonts for render"). Keep every on-screen text readable on a phone: use the kit's sizes, never tiny labels, monospace only for real code or commands. Write a hand-made generator (the guidance below) only to change a deck that was not built with the kit, or for something the kit truly cannot express.
 
 HOW TO WRITE IT: A PYTHON GENERATOR, AS SHORT AS POSSIBLE. Do not hand-write keyframes: a hand-written deck repeats the whole scene on every beat, and every character you write is paid for when you write it and again every time it is read back. Write a Python program that writes the deck, and make that program as SHORT as you can without lowering the video's quality. Nobody reads it but you: readability does not matter, length does.
 - Write nothing twice. Anything that appears in two keyframes is a helper or data. One element helper for every absolutely placed element (id, class, position, size, text). One function per SCENE that returns a keyframe's elements for a STATE (which nodes exist, which is active, which are done, which edges are drawn, the numbers shown). The story is DATA plus LOOPS: lists or dicts of states and captions, one loop that calls add(name, hold, parts, caption) per beat.
@@ -168,6 +171,12 @@ function houseStyle(): string {
     const text = houseDoc(file);
     return text ? `${title}\n\n${text}` : '';
   }).filter(Boolean);
+  try {
+    // the kit's recipe; its "render" call is Studio's generate {code, fonts}
+    parts.unshift(`THE KIT AND ITS RECIPE (in Studio, "render with generator gen.py" means generate {code, note, fonts}; then generate {edits})\n\n${recipe()}`);
+  } catch {
+    /* no kit folder: the hand-made generator guidance still applies */
+  }
   return [...parts, DEFAULT_PALETTE].join('\n\n---\n\n') + '\n\n---\n\n';
 }
 

@@ -1,5 +1,3 @@
-import { readFileSync, statSync } from 'node:fs';
-import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import sharp from 'sharp';
@@ -24,6 +22,7 @@ import { AudioError, listVoices, prepareAudio } from '@/lib/audio';
 import { catalogueLine, decideEffect, EffectError, expandEffects, listEffects, proposeEffect, renderPreview } from '@/lib/effects';
 import { summariseDiagnostics } from '@/lib/diagnostics';
 import { VIDEO_CRAFT } from '@/lib/video-craft';
+import { recipe } from '@/lib/kit';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
 import { renderAndStore, type RenderReport } from '@/lib/render';
 import { annotationImages, describeAnnotations, spanLegend } from '@/lib/studio/annotations';
@@ -76,24 +75,6 @@ ${VIDEO_CRAFT}
 type Content = CallToolResult['content'];
 
 const text = (t: string): CallToolResult => ({ content: [{ type: 'text', text: t }] });
-const KIT_PATH = 's2v_kit.py';
-// read fresh whenever the file changes (a cached copy made kit edits invisible until a restart)
-const kitFiles = new Map<string, { mtimeMs: number; text: string }>();
-function kitFile(name: string): string {
-  const file = path.join(process.cwd(), 'kit', name);
-  const mtimeMs = statSync(file).mtimeMs;
-  const hit = kitFiles.get(name);
-  if (hit && hit.mtimeMs === mtimeMs) return hit.text;
-  const text = readFileSync(file, 'utf8');
-  kitFiles.set(name, { mtimeMs, text });
-  return text;
-}
-function kitSource(): string {
-  return kitFile('s2v_kit.py');
-}
-function recipe(): string {
-  return kitFile('RECIPE.md');
-}
 
 const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: 'text', text: t }] });
 
@@ -124,9 +105,7 @@ async function withAudio(entry: string, files: FileInput[]): Promise<{ files: Fi
 async function applyGenerator(files: FileInput[], generator: string | undefined): Promise<{ files: FileInput[]; report: string } | { error: string }> {
   if (!generator) return { files, report: '' };
   try {
-    // the house-style kit (kit/s2v_kit.py) is importable by every generator; a file of the same name sent by the model wins
-    const kit = files.some((f) => f.path === KIT_PATH) ? [] : [{ path: KIT_PATH, content: kitSource() }];
-    const run = await runGenerator(generator, [...files, ...kit]);
+    const run = await runGenerator(generator, files);   // runGenerator adds the house-style kit (src/lib/kit.ts)
     return { files: withGenerated(files, run) as FileInput[], report: `${generatorReport(generator, run)}\n\n` };
   } catch (e) {
     if (e instanceof GeneratorError) return { error: `${e.message}\nNothing was rendered. Fix the generator and call again.` };

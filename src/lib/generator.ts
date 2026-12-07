@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { classify, pathProblem } from './files';
+import { KIT_PATH, kitSource } from './kit';
 
 /**
  * Deck generators ("code mode"): the model writes a Python program that builds the deck (helpers for repeated parts,
@@ -167,6 +168,8 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
   if (problem) throw new GeneratorError(`bad generator path "${genPath}": ${problem}`);
   if (!genPath.endsWith('.py')) throw new GeneratorError(`the generator must be a Python file ending in .py (got "${genPath}")`);
   if (!inputs.some((f) => f.path === genPath)) throw new GeneratorError(`generator "${genPath}" is not in the workspace; write it first.`);
+  // the house-style kit is importable by every generator (MCP and Studio); a file of the same name in the inputs wins
+  if (!inputs.some((f) => f.path === KIT_PATH)) inputs = [...inputs, { path: KIT_PATH, content: kitSource() }];
 
   const started = Date.now();
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 's2v-gen-')));
