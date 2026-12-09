@@ -10,6 +10,12 @@ const geist = Geist({ subsets: ['latin'], variable: '--font-geist' });
 export const metadata: Metadata = {
   title: 'KeyVi',
   description: 'Describe a video, edit it frame by frame, and keep every version.',
+  icons: {
+    icon: [
+      { url: '/icon-light.svg', type: 'image/svg+xml', media: '(prefers-color-scheme: light)' },
+      { url: '/icon-dark.svg', type: 'image/svg+xml', media: '(prefers-color-scheme: dark)' }
+    ]
+  }
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -18,7 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="flex h-dvh min-h-0 flex-col antialiased">
         <Providers>
           <SiteHeader />
-          <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+          <main className="scroll-fade-y min-h-0 flex-1 overflow-y-auto">{children}</main>
         </Providers>
       </body>
     </html>

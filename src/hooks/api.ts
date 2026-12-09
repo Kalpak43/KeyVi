@@ -1,4 +1,4 @@
-import type { Annotation, MessageDTO, ProjectState, RequestOptions, Timeline, UploadDTO } from '@/lib/studio/types';
+import type { Annotation, BeatMark, MessageDTO, ProjectState, RequestOptions, Timeline, UploadDTO } from '@/lib/studio/types';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -34,7 +34,7 @@ export const api = {
     fetch('/api/projects', { method: 'POST', body: form }).then((r) => parse<{ id: string }>(r)),
   sendMessage: (
     id: string,
-    body: { text: string; annotations?: Annotation[]; baseVersion?: number; target?: 'studio' | 'mcp'; mode?: 'queue' | 'now'; options?: Partial<RequestOptions> },
+    body: { text: string; annotations?: Annotation[]; baseVersion?: number; target?: 'studio' | 'mcp'; mode?: 'queue' | 'now'; options?: Partial<RequestOptions>; beats?: BeatMark[] },
   ) => fetch(`/api/projects/${id}/messages`, { method: 'POST', ...json(body) }).then((r) => parse<{ message: MessageDTO }>(r)),
   runPending: (id: string, messageId: number) =>
     fetch(`/api/projects/${id}/messages/${messageId}/run`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),

@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircleIcon, AlertTriangleIcon, Loader2Icon } from 'lucide-react';
+import { AlertCircleIcon, Loader2Icon } from 'lucide-react';
 import type { Diagnostic } from '@/db/schema';
 import type { VersionDTO } from '@/lib/studio/types';
 import { fmtSeconds, fmtSize } from '@/lib/format';
@@ -49,9 +49,8 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
   const r = v.result;
   const { tl } = useTimeline(projectId, v.number, v.status === 'rendered' && !!v.videoUrl);
   const errors = data?.diagnostics.filter((d) => d.level === 'error') ?? [];
-  const warnings = data?.diagnostics.filter((d) => d.level === 'warning') ?? [];
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="scroll-fade-y h-full overflow-y-auto">
       <div>
         {v.status === 'failed' && (
           <Alert variant="destructive" className="border-0 border-b px-4 py-3">
@@ -97,20 +96,16 @@ export function PreviewTab({ v }: { v: VersionDTO }) {
           </dl>
         )}
 
-        {!data && (v.errors > 0 || v.warnings > 0) && <Skeleton className="h-16 w-full border-b" />}
+        {!data && v.errors > 0 && <Skeleton className="h-16 w-full border-b" />}
         {data && (
           <>
             <DiagnosticList items={errors} title="Errors" />
-            <DiagnosticList items={warnings} title="Warnings" />
             {v.status === 'failed' && data.report && (
-              <pre className="max-h-64 overflow-auto border-b bg-muted/50 px-4 py-3 font-mono text-xs">{data.report}</pre>
+              <div className="border-b bg-muted/50">
+                <pre className="scroll-fade-y max-h-64 overflow-auto px-4 py-3 font-mono text-xs">{data.report}</pre>
+              </div>
             )}
           </>
-        )}
-        {v.warnings > 0 && !data && (
-          <p className="flex items-center gap-1.5 border-b px-4 py-3 text-sm text-muted-foreground">
-            <AlertTriangleIcon className="size-4" /> {v.warnings} warning{v.warnings === 1 ? '' : 's'}
-          </p>
         )}
       </div>
     </div>

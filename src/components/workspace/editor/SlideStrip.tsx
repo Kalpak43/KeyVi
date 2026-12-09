@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 export function SlideStrip({ tl, current, onSeek }: { tl: Timeline; current: number | null; onSeek: (f: number) => void }) {
   return (
-    <ul className="flex overflow-x-auto">
+    <ul className="scroll-fade-x flex overflow-x-auto">
       {tl.slides.map((s) => (
         <li key={s.slide} className="shrink-0 border-r">
           <button

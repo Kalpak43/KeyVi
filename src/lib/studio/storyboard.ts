@@ -113,7 +113,7 @@ export function audioLine(o: RequestOptions): string {
     ? 'Narration ON: every beat has a spoken line (say=...).'
     : 'Narration OFF: no voice at all; every beat is silent: v.beat(None, ..., hold=seconds).';
   const sound = o.sound
-    ? 'Music and sound effects ON.'
+    ? 'Music and sound effects ON: Video(music="curious" or "calm", sfx=True) and sfx= on the beats where something lands (never music=None or sfx=False).'
     : 'Music and sound effects OFF: Video(music=None, sfx=False) and no sfx= on beats.';
   return `${voice} ${sound}`;
 }

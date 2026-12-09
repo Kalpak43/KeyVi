@@ -12,6 +12,7 @@ import { Empty } from '../Empty';
 import { useWorkspace } from '../context';
 import { fitRect, currentSlide, slideLabel, type Region, type Span } from './geometry';
 import { SelectionOverlay, type Marked } from './SelectionOverlay';
+import { useApplyVolume, useVolume, VolumeControl } from './volume';
 import { SlideStrip } from './SlideStrip';
 import { TimelineSkeleton, TimelineTrack, type Marker } from './Timeline';
 import { Transport } from './Transport';
@@ -54,6 +55,8 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
   const height = tl?.height ?? result.height;
 
   const { video, frame, playing, seek, toggle } = usePlayer(fps, total);
+  const [vol, setVol] = useVolume();
+  useApplyVolume(video, vol);
   const [mode, setMode] = useState<'frame' | 'region'>('region');
   const [sel, setSel] = useState<Region | null>(null);
   const [spanMode, setSpanMode] = useState(false);
@@ -154,8 +157,8 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-stretch justify-between border-b">
-        <div className="flex items-stretch">
+      <div className="no-scrollbar flex h-11 shrink-0 items-stretch justify-between overflow-x-auto border-b">
+        <div className="flex shrink-0 items-stretch">
         <ToggleGroup
           size="sm"
           joined
@@ -168,8 +171,8 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
           }}
           aria-label="Selection mode"
         >
-          <Toggle value="frame" className="h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><MaximizeIcon aria-hidden /> Whole frame</Toggle>
-          <Toggle value="region" className="h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><BoxSelectIcon aria-hidden /> Region</Toggle>
+          <Toggle value="frame" className="h-full rounded-none border-0 border-r border-border px-3 focus-visible:ring-inset sm:px-4 data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><MaximizeIcon aria-hidden /> <span className="hidden sm:inline">Whole frame</span><span className="sm:hidden">Frame</span></Toggle>
+          <Toggle value="region" className="h-full rounded-none border-0 border-r border-border px-3 focus-visible:ring-inset sm:px-4 data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><BoxSelectIcon aria-hidden /> Region</Toggle>
         </ToggleGroup>
         <Button
           variant="ghost"
@@ -177,17 +180,17 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
           aria-pressed={spanMode}
           title="Span mode: drag anywhere on the timeline to select a stretch of time"
           onClick={() => setSpanMode((m) => !m)}
-          className={cn('h-full rounded-none border-0 border-r border-border px-4 focus-visible:ring-inset', spanMode && 'bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]')}
+          className={cn('h-full rounded-none border-0 border-r border-border px-3 focus-visible:ring-inset sm:px-4', spanMode && 'bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]')}
         >
           <BetweenHorizontalStartIcon /> Span
         </Button>
         </div>
-        <div className="flex items-center gap-3 px-4 text-xs text-muted-foreground tabular-nums" aria-live="off">
+        <div className="flex shrink-0 items-center gap-3 px-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums sm:px-4" aria-live="off">
           <span>
             Frame <b className="font-semibold text-foreground">{frame}</b> / {total - 1}
           </span>
-          <span>{timecode(frame, fps)}</span>
-          {tl && <span className="min-w-24 text-foreground">{slideLabel(tl, frame)}</span>}
+          <span className="hidden sm:inline">{timecode(frame, fps)}</span>
+          {tl && <span className="hidden min-w-24 text-foreground lg:inline">{slideLabel(tl, frame)}</span>}
         </div>
       </div>
 
@@ -196,7 +199,6 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
           <video
             ref={video}
             src={videoUrl}
-            muted
             playsInline
             preload="auto"
             onError={() => setVideoError(true)}
@@ -217,12 +219,13 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
       </div>
 
       <div className="shrink-0 border-t bg-background">
-        <div className="flex h-11 items-stretch justify-between border-b">
+        <div className="no-scrollbar flex h-11 items-stretch justify-between overflow-x-auto border-b">
           <Transport playing={playing} onToggle={toggle} onStep={step} onSlide={jumpSlide} />
+          <VolumeControl value={vol} onChange={setVol} />
           <ToggleGroup
             size="sm"
             joined
-            className="items-stretch"
+            className="shrink-0 items-stretch"
             deselectable={false}
             value={[view]}
             onValueChange={(vals) => {
@@ -231,8 +234,8 @@ function Editor({ v, videoUrl, result }: { v: VersionDTO; videoUrl: string; resu
             }}
             aria-label="Timeline view"
           >
-            <Toggle value="timeline" className="h-full rounded-none border-0 border-l border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><GanttChartIcon aria-hidden /> Timeline</Toggle>
-            <Toggle value="slides" className="h-full rounded-none border-0 border-l border-border px-4 focus-visible:ring-inset data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><LayoutGridIcon aria-hidden /> Keyframes</Toggle>
+            <Toggle value="timeline" className="h-full rounded-none border-0 border-l border-border px-3 focus-visible:ring-inset sm:px-4 data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><GanttChartIcon aria-hidden /> <span className="hidden sm:inline">Timeline</span></Toggle>
+            <Toggle value="slides" className="h-full rounded-none border-0 border-l border-border px-3 focus-visible:ring-inset sm:px-4 data-pressed:text-foreground data-pressed:shadow-[inset_0_-2px_0_var(--primary)]"><LayoutGridIcon aria-hidden /> <span className="hidden sm:inline">Keyframes</span></Toggle>
           </ToggleGroup>
         </div>
         {error ? (

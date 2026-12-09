@@ -10,6 +10,7 @@ import { timecode } from '@/components/time';
 import { cn } from '@/lib/utils';
 import { fitRect } from './editor/geometry';
 import { useElementSize, usePlayer } from './editor/usePlayer';
+import { useApplyVolume, useVolume, VolumeControl } from './editor/volume';
 
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 
@@ -52,6 +53,8 @@ export function VideoPlayer({
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const box = fitRect(area.width, area.height, width, height);
+  const [vol, setVol] = useVolume();
+  useApplyVolume(video, vol);
 
   useEffect(() => {
     const el = root.current?.querySelector('video');
@@ -78,6 +81,7 @@ export function VideoPlayer({
     else if (e.key === 'ArrowRight') seek(frame + (e.shiftKey ? 10 : 1));
     else if (k === 'f') toggleFull();
     else if (k === 'l') setLoop((l) => !l);
+    else if (k === 'm') setVol({ ...vol, muted: !(vol.muted || vol.volume === 0), volume: vol.volume || 1 });
     else return;
     e.preventDefault();
   }
@@ -101,7 +105,6 @@ export function VideoPlayer({
           <video
             ref={video}
             src={src}
-            muted
             loop={loop}
             playsInline
             preload="auto"
@@ -159,6 +162,7 @@ export function VideoPlayer({
             frame <b className="font-medium text-foreground">{frame}</b> / {frames - 1}
           </span>
           <div className="ml-auto flex items-center gap-0.5">
+            <VolumeControl value={vol} onChange={setVol} />
             <Tip label={loop ? 'Loop on (L)' : 'Loop (L)'}>
               <Button variant={loop ? 'secondary' : 'ghost'} size="icon-sm" aria-label="Loop" aria-pressed={loop} onClick={() => setLoop((l) => !l)}>
                 {loop ? <Repeat1Icon /> : <RepeatIcon />}

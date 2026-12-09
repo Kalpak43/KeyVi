@@ -183,3 +183,37 @@
     @apply font-sans;
   }
 }
+/* Scroll fade: a scroll area's content fades out at an edge that has more to scroll to, instead of being cut.
+   Pure CSS: scroll-driven animations grow the mask's fade from 0 as the scroll leaves an end. Where the area
+   doesn't overflow the timeline is inactive and the fades stay 0. Browsers without scroll timelines get no fade.
+   Subtle on purpose: 1rem deep (--scroll-fade-size) and the edge keeps 35% opacity (--scroll-fade-edge). Not for popups: the mask would also clip their shadow. */
+@property --sf-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --sf-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes sf-start { from { --sf-start: 0px; } to { --sf-start: var(--scroll-fade-size, 1rem); } }
+@keyframes sf-end { from { --sf-end: var(--scroll-fade-size, 1rem); } to { --sf-end: 0px; } }
+
+@utility scroll-fade-y {
+  @supports (animation-timeline: scroll()) {
+    --sf-edge: rgb(0 0 0 / var(--scroll-fade-edge, 0.35));
+    mask-image: linear-gradient(to bottom, var(--sf-edge), #000 var(--sf-start), #000 calc(100% - var(--sf-end)), var(--sf-edge));
+    animation: sf-start linear both, sf-end linear both;
+    animation-timeline: scroll(self block), scroll(self block);
+    animation-range: 0 var(--scroll-fade-size, 1rem), calc(100% - var(--scroll-fade-size, 1rem)) 100%;
+  }
+}
+
+@utility scroll-fade-x {
+  @supports (animation-timeline: scroll()) {
+    --sf-edge: rgb(0 0 0 / var(--scroll-fade-edge, 0.35));
+    mask-image: linear-gradient(to right, var(--sf-edge), #000 var(--sf-start), #000 calc(100% - var(--sf-end)), var(--sf-edge));
+    animation: sf-start linear both, sf-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
+    animation-range: 0 var(--scroll-fade-size, 1rem), calc(100% - var(--scroll-fade-size, 1rem)) 100%;
+  }
+}
+
+/* Toolbars that scroll sideways on narrow screens without showing a scrollbar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}

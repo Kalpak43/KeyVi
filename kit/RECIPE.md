@@ -115,6 +115,13 @@ Then you're done: give the user the video link, a title and a two-line descripti
   shape (that is only a note).
 - Ids are unique within a beat; reuse an id across beats only for the same thing.
 
+## Timing rules
+- A silent beat is on screen for its transition in PLUS its hold. To fill a span (say 0.5-1.0 s with a 0.3 s morph),
+  hold = span - transition (0.2 s). The build's summary line estimates the length this way.
+- A narrated beat lasts as long as its line; its transition plays under the words.
+- `length=` is the user's target (a 5 s opener is `length=(4.5, 5.5)`): never widen it to make a warning go away;
+  shorten holds and transitions or cut beats instead.
+
 ## Kit reference
 ```python
 from s2v_kit import *

@@ -120,6 +120,11 @@ export async function renderAndStore(req: RenderRequest): Promise<RenderReport> 
       warnings: outcome.diagnostics.filter((d) => d.level === 'warning').length,
       diagnostics: outcome.diagnostics,
     };
+    // a deck with sound whose render came back without the mix: the render service is an old build (no Phase 9 audio)
+    if (req.files.some((f) => f.path === 'audio/manifest.json') && !/\baudio:/.test(outcome.verified)) {
+      outcome.verified += '; WARNING: the deck has narration, music or effects but the render service did not mix them (an s2v build without audio support): the video is silent';
+      console.warn(`[render] ${req.projectId} v${n}: audio was prepared but the render has none (old s2v service?)`);
+    }
     const result: ResultInfo = {
       frames: outcome.frames,
       width: outcome.width,

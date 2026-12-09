@@ -42,6 +42,13 @@ export interface RequestOptions {
 }
 export const DEFAULT_OPTIONS: RequestOptions = { narration: true, sound: true, plan: true };
 
+/** A storyboard frame (or a region of it) attached to a request: "change this, here". */
+export interface BeatMark {
+  storyboard: number; // the storyboard's assistant message id
+  beat: number; // 1-based
+  region: { x: number; y: number; w: number; h: number } | null; // normalised 0..1, null = the whole frame
+}
+
 /** One picture change of the storyboard. */
 export interface StoryboardBeat {
   picture: string; // what is on screen (things, where)
@@ -84,7 +91,7 @@ export interface MessageDTO {
   /** assistant messages run in Studio: tokens and cost of the run */
   usage: StoredUsage | null;
   kind: 'storyboard' | 'approve' | null;
-  options: Partial<RequestOptions> | null;
+  options: (Partial<RequestOptions> & { beats?: BeatMark[]; approves?: number }) | null;
   storyboard: Storyboard | null;
   /** kind 'storyboard': true once the user approved it (an 'approve' message points at it) */
   approved?: boolean;

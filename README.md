@@ -172,7 +172,7 @@ uploads    id, project_id, path ('assets/<name>', unique per project), size, con
 messages   id, project_id, role 'user' | 'assistant', text, annotations (json, user), base_version?, target 'studio' | 'mcp'?,
            status 'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled',
            picked_by? (the assistant message whose run took a 'Send now' message), events (json, assistant), version_numbers (json),
-           kind? 'storyboard' | 'approve', options (json, user: narration / sound / plan, approves), storyboard (json), error?, created_at, updated_at
+           kind? 'storyboard' | 'approve', options (json, user: narration / sound / plan, approves, beats = marks on storyboard frames), storyboard (json), error?, created_at, updated_at
 ```
 
 Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. `uploads` and `messages` came with Studio (migrations `0001`, `0002`, both additive); `messages.usage` (migration `0003`) holds the tokens and cost of each Studio run (`LLM_PRICE_*` in `.env`); `messages.kind`, `options` and `storyboard` (migration `0005`) hold the composer toggles and the planner's storyboards. Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv .py`; everything else (fonts, images, SVG) is an asset.

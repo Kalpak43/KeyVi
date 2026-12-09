@@ -38,7 +38,7 @@ export function PlanTab({ v }: { v: VersionDTO }) {
         )}
       </div>
       {res.truncated && <p className="border-b bg-muted/40 px-4 py-2 text-xs text-muted-foreground">Showing the first lines only.</p>}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="scroll-fade-y min-h-0 flex-1 overflow-auto">
         <Code code={res.text} filename="plan.json" />
       </div>
     </div>

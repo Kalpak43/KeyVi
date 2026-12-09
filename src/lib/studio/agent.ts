@@ -5,16 +5,16 @@ import { messages } from '@/db/schema';
 import type { MessageRow, StoredAnnotation, StoredEvent, StoredUsage } from '@/db/schema';
 import { db } from '../db';
 import * as s2v from '../s2v';
-import { annotationImages, describeAnnotations, spanLegend } from './annotations';
+import { annotationImages, cropRegion, describeAnnotations, outlineImage, spanLegend } from './annotations';
 import { buildContactSheet, sheetLegend } from './sheet';
 import { getVersion, latestVersion } from '../projects';
 import { getProvider, type LlmProvider } from './llm';
 import { iconNames, recipe, recipeWithExample } from '../kit';
-import { getObjectOrNull, putObject } from '../storage';
+import { getObjectOrNull, keyOfPublicUrl, putObject } from '../storage';
 import type { LlmMessage, LlmPart, LlmToolResultPart } from './llm/types';
 import { claimForRun, createAssistantMessage, getMessage, listMessages, optionsOf, requeue, setPickedVersions, steerToQueue, takeSteer, updateMessage } from './messages';
 import { audioLine, parseStoryboard, storyboardText, SUBMIT_STORYBOARD } from './storyboard';
-import type { RequestOptions, Storyboard } from './types';
+import type { BeatMark, RequestOptions, Storyboard } from './types';
 import { executeTool, KIT_TOOLS, summarise, TOOLS, type ToolOutcome } from './tools';
 import { GENERATOR_HELP } from '../generator';
 import { CRAFT_MARK, videoCraft } from '../video-craft';
@@ -251,8 +251,33 @@ Then call submit_storyboard ONCE with the whole storyboard, and add one or two s
 ${videoCraft()}`;
 }
 
+/**
+ * Storyboard frames the user marked on a request: per mark a line (beat, what it shows, the region) and the frame with
+ * the region outlined, plus a crop of the region. Every phase (plan, draft, build) gets them.
+ */
+async function beatMarkParts(rows: MessageRow[], marks: BeatMark[] | undefined): Promise<LlmPart[]> {
+  if (!marks?.length) return [];
+  const parts: LlmPart[] = [
+    { type: 'text', text: `The user marked ${marks.length === 1 ? 'a storyboard frame' : `${marks.length} storyboard frames`} with this request. An outlined region shows WHAT they point at; the request says what to change there.` },
+  ];
+  for (const [i, m] of marks.entries()) {
+    const sb = rows.find((r) => r.id === m.storyboard)?.storyboard;
+    const beat = sb?.scenes.flatMap((sc) => sc.beats)[m.beat - 1];
+    const url = sb?.frames?.[m.beat - 1];
+    const r = m.region;
+    const where = r ? `the region at ${Math.round(r.x * 100)}%, ${Math.round(r.y * 100)}% of the frame, ${Math.round(r.w * 100)}% wide and ${Math.round(r.h * 100)}% tall` : 'the whole frame';
+    parts.push({ type: 'text', text: `Mark ${i + 1}: beat ${m.beat}${beat ? ` (picture: ${beat.picture}${beat.say ? `; says "${beat.say}"` : ''})` : ''}, ${where}.` });
+    const key = url ? keyOfPublicUrl(url) : null;
+    const png = key ? await getObjectOrNull(key) : null;
+    if (!png) continue;
+    parts.push({ type: 'image', mediaType: 'image/png', data: (await outlineImage(png, r)).toString('base64') });
+    if (r) parts.push({ type: 'text', text: `Crop of mark ${i + 1}:` }, { type: 'image', mediaType: 'image/png', data: (await cropRegion(png, r)).toString('base64') });
+  }
+  return parts;
+}
+
 /** The planner's first user turn: the request, its settings, the uploads, and the storyboard it revises (if any). */
-async function planTurn(projectId: string, text: string, ws: Workspace, o: RequestOptions): Promise<LlmMessage> {
+async function planTurn(projectId: string, text: string, ws: Workspace, o: RequestOptions, marks: LlmPart[]): Promise<LlmMessage> {
   const uploads = ws.list().filter((f) => f.path.startsWith('assets/'));
   const rows = await listMessages(projectId);
   const last = rows.filter((r) => r.kind === 'storyboard' && r.storyboard).at(-1);
@@ -266,7 +291,7 @@ async function planTurn(projectId: string, text: string, ws: Workspace, o: Reque
   if (last?.storyboard) {
     lines.push('', 'Your latest storyboard (the request above is the user\'s feedback on it: revise it and submit the whole storyboard again):', '', storyboardText(last.storyboard));
   }
-  return { role: 'user', content: [{ type: 'text', text: lines.join('\n') }] };
+  return { role: 'user', content: [{ type: 'text', text: lines.join('\n') }, ...marks] };
 }
 
 /** The user's toggles win over what the planner wrote. */
@@ -579,11 +604,13 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
     }
     if (!plan && input.storyboard) {
       request += ws.has('gen.py') && draftKey
-        ? `\n\nThe user approved this storyboard by the frames of a silent draft, and the gen.py in this request is that draft. Now make the video: call generate {note} with NO code and NO edits to build and render it as it is (the voice, music and sound effects are made now). Then fix only clear problems; keep the pictures the user approved.\n\nAPPROVED STORYBOARD:\n\n${storyboardText(input.storyboard)}`
+        ? `\n\nThe user approved this storyboard by the frames of a silent draft, and the gen.py in this request is that draft. Now make the video: call generate {note} with NO code and NO edits to build and render it as it is (the voice, music and sound effects are made now). First check its Video(...) and beats against the audio settings below: if they do not match (say music=None while music is ON), fix that in the same generate call with edits. Then fix only clear problems; keep the pictures the user approved.\n\nAPPROVED STORYBOARD:\n\n${storyboardText(input.storyboard)}`
         : `\n\nAPPROVED STORYBOARD (the user approved this plan: build exactly this, one v.beat per numbered beat, its "Say" as the beat's line; keep its picture, motion, words and sfx):\n\n${storyboardText(input.storyboard)}`;
     }
     if (!plan && kit) request += `\n\n${audioLine(options)}`;
-    const turn = plan ? await planTurn(input.projectId, input.text, ws, options) : await currentTurn({ projectId: input.projectId, text: request, ws, annotations: input.annotations, kit });
+    const marks = await beatMarkParts(rows, rows.find((r) => r.id === input.userMessageId)?.options?.beats);
+    const turn = plan ? await planTurn(input.projectId, input.text, ws, options, marks) : await currentTurn({ projectId: input.projectId, text: request, ws, annotations: input.annotations, kit });
+    if (!plan) turn.content.push(...marks);
     if (extra.length) {
       turn.content.push(...(await pickupParts(input.projectId, extra)));
       log.push({ t: 'pickup', ids: extra.map((m) => m.id) });
@@ -762,7 +789,9 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
         tools = KIT_TOOLS.filter((t) => t.name === 'generate').map((t) => ({ ...t, description: DRAFT_HELP }));
         offered = new Set(tools.map((t) => t.name));
         conversation.length = 0;
-        conversation.push(await draftTurn(input.text, sb, options, ws, prevCode !== null));
+        const dt = await draftTurn(input.text, sb, options, ws, prevCode !== null);
+        dt.content.push(...marks);
+        conversation.push(dt);
         nudges = 0;
         failedBuilds = 0;
         continue;
@@ -795,7 +824,7 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
 class AgentFailure extends Error {}
 
 const DRAFT_HELP =
-  'DRAFT of the storyboard: write gen.py (first call: `code` = the whole program; later: `edits`). The platform builds it with s2v_kit, renders a quick SILENT preview (no voice or music is made, no version is stored) and shows the user the middle frame of every beat on the storyboard. Returns the kit summary, PICTURE CHECK, LAYOUT and a contact sheet of the preview. A build error returns the traceback: fix every cause with edits.';
+  'DRAFT of the storyboard: write gen.py (first call: `code` = the whole program; later: `edits`). The platform builds it with s2v_kit, renders a quick preview with the sound left out (the preview only; gen.py keeps its narration, music and effects for the real video; no version is stored) and shows the user the middle frame of every beat on the storyboard. Returns the kit summary, PICTURE CHECK, LAYOUT and a contact sheet of the preview. A build error returns the traceback: fix every cause with edits.';
 
 /** The draft phase's only turn: the request, the storyboard to draw, the audio settings, the uploads, the previous draft. */
 async function draftTurn(text: string, sb: Storyboard, o: RequestOptions, ws: Workspace, revising: boolean): Promise<LlmMessage> {
@@ -804,7 +833,7 @@ async function draftTurn(text: string, sb: Storyboard, o: RequestOptions, ws: Wo
   const parts = [
     `User request:\n${text}`,
     '',
-    `STORYBOARD (not approved yet). Build it now as a DRAFT so the user can approve it by its frames: write gen.py with the kit, exactly ONE v.beat per numbered beat, in order (${beats} beats), each beat's "Say" as its line. The user sees the middle frame of every beat, and the same gen.py becomes the video once approved, so make every picture final quality: big, filling the frame, following the storyboard's picture and motion. Follow the RECIPE's layout rules so the build is clean the first time.`,
+    `STORYBOARD (not approved yet). Build it now as a DRAFT so the user can approve it by its frames: write gen.py with the kit, exactly ONE v.beat per numbered beat, in order (${beats} beats), each beat's "Say" as its line. The user sees the middle frame of every beat, and the same gen.py becomes the video once approved, so make every picture final quality: big, filling the frame, following the storyboard's picture and motion. Write gen.py as the FINAL video, audio included: the music, effects and lines the audio settings below ask for (the platform only leaves the sound out of this preview). Follow the RECIPE's layout rules so the build is clean the first time.`,
     '',
     storyboardText(sb),
     '',

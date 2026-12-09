@@ -47,6 +47,12 @@ export function publicUrl(key: string): string {
   return `${env.publicBucketUrl}/${encodeKey(key)}`;
 }
 
+/** The bucket key behind a publicUrl (null for any other URL). */
+export function keyOfPublicUrl(url: string): string | null {
+  const base = `${env.publicBucketUrl}/`;
+  return url.startsWith(base) ? url.slice(base.length).split('/').map(decodeURIComponent).join('/') : null;
+}
+
 /** The same object as the s2v container reaches it. */
 export function internalUrl(key: string): string {
   return `${env.internalBucketUrl}/${encodeKey(key)}`;

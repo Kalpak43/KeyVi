@@ -62,9 +62,12 @@ services:
         mc anonymous set download "local/$$S3_BUCKET"
         echo "bucket $$S3_BUCKET ready (public-read)"
 
-  # The render service (docs/SERVICE-API.md), built from the tool repo.
+  # The render service (docs/SERVICE-API.md), built from the tool repo. `pull_policy: build` rebuilds it from
+  # ../html-video on every `docker compose up` (the layer cache makes an unchanged checkout quick), so the stack never
+  # runs an old s2v: an image from before Phase 9 renders every video silent.
   s2v:
     image: s2v-service:latest
+    pull_policy: build
     build:
       context: ${S2V_REPO:-../html-video}
       dockerfile: Dockerfile

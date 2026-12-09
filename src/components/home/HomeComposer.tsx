@@ -82,11 +82,11 @@ export function HomeComposer() {
             e.target.value = '';
           }}
         />
-        <Button type="button" variant="ghost" size="sm" onClick={() => input.current?.click()}>
-          <PaperclipIcon /> Attach assets
+        <Button type="button" variant="ghost" size="sm" aria-label="Attach assets" onClick={() => input.current?.click()}>
+          <PaperclipIcon /> <span className="hidden sm:inline">Attach assets</span>
         </Button>
         <Select value={size} items={SIZES} onValueChange={(v) => v && setSize(v)}>
-          <SelectTrigger size="sm" aria-label="Video size" className="min-w-40">
+          <SelectTrigger size="sm" aria-label="Video size" className="min-w-0 sm:min-w-40">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -99,7 +99,8 @@ export function HomeComposer() {
         </Select>
         <RequestToggles value={options} onChange={setOptions} />
         <span className="ml-auto hidden text-xs text-muted-foreground sm:block">⌘/Ctrl + Enter</span>
-        <Button onClick={() => void submit()} disabled={!prompt.trim() || busy}>
+        {/* on phones the main action takes its own full-width row under the tools */}
+        <Button onClick={() => void submit()} disabled={!prompt.trim() || busy} className="w-full sm:w-auto">
           {busy ? <Loader2Icon className="animate-spin" /> : <ArrowUpIcon />}
           {busy ? 'Starting…' : options.plan ? 'Plan video' : 'Create video'}
         </Button>

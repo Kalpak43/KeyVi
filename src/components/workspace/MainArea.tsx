@@ -1,6 +1,6 @@
 'use client';
 
-import { CropIcon, DownloadIcon, FileCodeIcon, ImagesIcon, ListTreeIcon, MonitorPlayIcon } from 'lucide-react';
+import { ClapperboardIcon, CropIcon, DownloadIcon, FileCodeIcon, ImagesIcon, ListTreeIcon, MonitorPlayIcon } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTab } from '@/components/ui/tabs';
@@ -10,6 +10,7 @@ import { GeneratingState } from './GeneratingState';
 import { PlanTab } from './PlanTab';
 import { PreviewTab } from './PreviewTab';
 import { SourceTab } from './SourceTab';
+import { StoryboardPanel } from './StoryboardPanel';
 import { useWorkspace, type TabId } from './context';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
@@ -41,15 +42,16 @@ export function MainArea() {
   const current = state.versions.find((v) => v.number === version);
   const items = state.versions.map((v) => ({ value: String(v.number), label: `v${v.number}` }));
 
+  const hasStoryboard = state.messages.some((m) => m.kind === 'storyboard' && m.storyboard);
   if (state.versions.length === 0) {
-    return <GeneratingState />;
+    return hasStoryboard ? <StoryboardPanel /> : <GeneratingState />;
   }
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-12 shrink-0 items-stretch border-b">
+      <div className="no-scrollbar flex h-12 shrink-0 items-stretch overflow-x-auto border-b">
         <Select value={version == null ? null : String(version)} items={items} onValueChange={(v) => v && selectVersion(Number(v))}>
-          <SelectTrigger aria-label="Version" className="w-auto min-w-0 shrink-0 border-0 border-r border-border px-4 hover:bg-muted focus-visible:ring-inset data-[size=default]:h-full dark:bg-transparent dark:hover:bg-muted">
+          <SelectTrigger aria-label="Version" className="w-auto min-w-0 shrink-0 border-0 border-r border-border px-3 hover:bg-muted focus-visible:ring-inset data-[size=default]:h-full sm:px-4 dark:bg-transparent dark:hover:bg-muted">
             {current ? <VersionLabel number={current.number} status={current.status} note={current.note} /> : <SelectValue />}
           </SelectTrigger>
           <SelectContent className="w-auto min-w-0">
@@ -60,17 +62,22 @@ export function MainArea() {
             ))}
           </SelectContent>
         </Select>
-        <Tabs value={tab} onValueChange={(t) => setTab(t as TabId)} className="min-w-0 data-[orientation=horizontal]:flex-row">
+        <Tabs value={tab} onValueChange={(t) => setTab(t as TabId)} className="shrink-0 data-[orientation=horizontal]:flex-row">
           <TabsList aria-label="View" className="bg-transparent p-0 data-[orientation=horizontal]:h-full">
-            <TabsTab value="preview" className="h-full border-0 border-r border-border px-4 text-sm focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted">
-              <MonitorPlayIcon /> Preview
+            <TabsTab value="preview" className="h-full flex-none border-0 border-r border-border px-3 text-sm sm:px-4 focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted" aria-label="Preview">
+              <MonitorPlayIcon /> <span className="hidden sm:inline">Preview</span>
             </TabsTab>
-            <TabsTab value="editor" className="h-full border-0 border-r border-border px-4 text-sm focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted">
-              <CropIcon /> Editor
+            <TabsTab value="editor" className="h-full flex-none border-0 border-r border-border px-3 text-sm sm:px-4 focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted" aria-label="Editor">
+              <CropIcon /> <span className="hidden sm:inline">Editor</span>
             </TabsTab>
+            {hasStoryboard && (
+              <TabsTab value="storyboard" className="h-full flex-none border-0 border-r border-border px-3 text-sm sm:px-4 focus-visible:ring-inset data-[selected]:bg-muted data-[selected]:shadow-[inset_0_-2px_0_var(--primary)] dark:data-[selected]:bg-muted" aria-label="Storyboard">
+                <ClapperboardIcon /> <span className="hidden sm:inline">Storyboard</span>
+              </TabsTab>
+            )}
           </TabsList>
         </Tabs>
-        <div className="ml-auto flex items-stretch" role="group" aria-label="Project files and details">
+        <div className="ml-auto flex shrink-0 items-stretch" role="group" aria-label="Project files and details">
           {SECONDARY.map((t) => (
             <Tooltip key={t.id}>
               <TooltipTrigger
@@ -111,7 +118,9 @@ export function MainArea() {
         </div>
       </div>
       <div className="min-h-0 flex-1">
-        {current ? (
+        {tab === 'storyboard' && hasStoryboard ? (
+          <StoryboardPanel />
+        ) : current ? (
           tab === 'preview' ? (
             <PreviewTab v={current} />
           ) : tab === 'editor' ? (

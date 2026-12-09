@@ -20,12 +20,16 @@ const components: Components = {
     ) : (
       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
     ),
-  pre: ({ children }) => <pre className="my-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{children}</pre>,
+  pre: ({ children }) => (
+    <div className="my-2 bg-muted">
+      <pre className="scroll-fade-x overflow-x-auto p-3 font-mono text-xs">{children}</pre>
+    </div>
+  ),
   h1: ({ children }) => <p className="mt-3 mb-1 font-semibold">{children}</p>,
   h2: ({ children }) => <p className="mt-3 mb-1 font-semibold">{children}</p>,
   h3: ({ children }) => <p className="mt-3 mb-1 font-semibold">{children}</p>,
   table: ({ children }) => (
-    <div className="my-2 overflow-x-auto">
+    <div className="scroll-fade-x my-2 overflow-x-auto">
       <table className="w-full border-collapse text-left text-xs">{children}</table>
     </div>
   ),

@@ -855,6 +855,7 @@ class Video:
             need = _write_hold(b["els_out"], b["tr_in"])   # the beat lasts until its writing has finished
             if need and need > (hold or 0):
                 hold = round(need, 2)
+            b["hold_out"] = hold or 0
             if hold:
                 a += ' data-duration="%g"' % hold
             if n + 1 < len(self.beats) and self.beats[n + 1]["tr_in"]:
@@ -883,9 +884,26 @@ class Video:
                "<style>%s</style></head><body><main data-deck%s>\n%s\n</main></body></html>\n" % (css, root, "\n".join(secs)))
         open(path, "w", encoding="utf-8").write(doc)
         said = sum(len((b["say"] or "").split()) for b in self.beats)
-        est = said / 178 * 60 + 2 + sum(b["hold"] or 0 for b in self.beats if not b["say"])   # the local voice: ~178 words/min (steady pacing since 2026-12-01)
+        # narrated beats last as long as their line (the local voice: ~178 words/min, transitions play under the line);
+        # a silent beat lasts its transition in plus its hold
+        def tr_secs(tr):
+            if not tr or tr.startswith("cut"):
+                return 0.0
+            try:
+                return float(tr.split()[1])
+            except (IndexError, ValueError):
+                return 0.8
+        silent = [b for b in self.beats if not b["say"]]
+        est = (said / 178 * 60 + 2 if said else 0) + sum(b.get("hold_out", 0) + tr_secs(b.get("tr_in")) for b in silent)
         lo, hi = self.length or (0, 1e9)
-        warn = "" if not self.length or lo + 3 <= est <= hi - 2 else "  WARNING: aim for %d-%d s by this estimate (about %d-%d spoken words)" % (lo, hi, lo * 3, hi * 3 - 15)
+        tol = min(3, 0.1 * hi)
+        if not self.length or lo + tol <= est <= hi - tol * 0.7:
+            warn = ""
+        elif said:
+            warn = "  WARNING: aim for %d-%d s by this estimate (about %d-%d spoken words)" % (lo, hi, lo * 3, hi * 3 - 15)
+        else:
+            warn = ("  WARNING: aim for %g-%g s: a silent beat lasts its transition plus its hold, so shorten holds and "
+                    "transitions (or cut beats); never widen length= past what the user asked for" % (lo, hi))
         long = [str(n + 1) for n, b in enumerate(self.beats) if len((b["say"] or "").split()) > 12]
         if long:
             warn += "  NOTE: beats %s speak over 12 words on one still picture: split them so the picture changes on the words" % ", ".join(long)

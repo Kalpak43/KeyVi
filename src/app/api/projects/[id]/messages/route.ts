@@ -34,6 +34,8 @@ const body = z.object({
   mode: z.enum(['queue', 'now']).optional(),
   /** composer toggles (missing = on) */
   options: z.object({ narration: z.boolean().optional(), sound: z.boolean().optional(), plan: z.boolean().optional() }).optional(),
+  /** storyboard frames (or regions of them) the request points at */
+  beats: z.array(z.object({ storyboard: z.number().int().positive(), beat: z.number().int().positive(), region: region.nullable() })).max(12).optional(),
 });
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -59,8 +61,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (e instanceof AnnotationError) return fail(400, e.message);
     return fail(500, `Could not make the annotation images: ${errMessage(e)}`);
   }
+  if (b.beats?.length) {
+    const all = await listMessages(id);
+    for (const m of b.beats) {
+      const sb = all.find((r) => r.id === m.storyboard && r.kind === 'storyboard')?.storyboard;
+      if (!sb) return fail(400, `beats: no storyboard ${m.storyboard} in this project.`);
+      if (!sb.frames?.[m.beat - 1]) return fail(400, `beats: storyboard ${m.storyboard} has no frame for beat ${m.beat}.`);
+    }
+  }
   const baseVersion = b.baseVersion ?? b.annotations?.[0]?.version ?? (await latestVersion(id, true))?.number ?? null;
-  const userMsg = await createUserMessage({ projectId: id, text: b.text, annotations: stored, baseVersion, target, error: target === 'mcp' && !b.target && !available ? PARKED : null, status: waiting ? (b.mode === 'now' ? 'steer' : 'queued') : undefined, options: b.options ?? null });
+  const userMsg = await createUserMessage({ projectId: id, text: b.text, annotations: stored, baseVersion, target, error: target === 'mcp' && !b.target && !available ? PARKED : null, status: waiting ? (b.mode === 'now' ? 'steer' : 'queued') : undefined, options: b.options || b.beats?.length ? { ...b.options, ...(b.beats?.length ? { beats: b.beats } : {}) } : null });
   if (target === 'mcp') return json({ message: messageDto(userMsg) }, 202);
 
   if (waiting) {

@@ -38,8 +38,8 @@ export function SourceTab({ v }: { v: VersionDTO }) {
   if (files.length === 0) return <Empty icon={<FileCodeIcon className="size-6" />}>No source files in this version.</Empty>;
   const res = text?.key === key ? text.res : null;
   return (
-    <div className="grid h-full grid-cols-[14rem_minmax(0,1fr)]">
-      <div className="overflow-y-auto border-r">
+    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-1">
+      <div className="scroll-fade-y max-h-40 overflow-y-auto border-b md:max-h-none md:border-r md:border-b-0">
         <FileTree paths={files.map((f) => f.path)} selected={current.path} onSelect={setPicked} />
       </div>
       <div className="flex min-h-0 min-w-0 flex-col">
@@ -49,7 +49,7 @@ export function SourceTab({ v }: { v: VersionDTO }) {
             raw ({fmtSize(current.size)}) ↗
           </a>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="scroll-fade-y min-h-0 flex-1 overflow-auto">
           {!res ? (
             <Skeleton className="h-64" />
           ) : res.error ? (

@@ -358,6 +358,8 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         if (gen && changed) gen.report = `${changed}\n${gen.report}`;
         let genHead = gen ? `${gen.report}\n\n` : '';
         if (!ws.has(ws.entry)) return err(`${genHead}entry "${ws.entry}" does not exist in the workspace. ${gen ? 'The generator must write it, or pass entry.' : 'Write it first or pass entry.'}`);
+        const missing = ctx.options ? missingAudio(await ws.readText(ws.entry), ctx.options) : '';
+        if (missing) genHead += `${missing}\n\n`;
         if (ctx.draft) return draftFrames(ctx, ctx.draft, genHead, mergeFonts(a.fonts, gen?.fonts));
         const { files, audio } = await deckFor(ws, mergeFonts(a.fonts, gen?.fonts), true, ctx.options);
         if (audio) genHead += `${audio}\n\n`;
@@ -579,6 +581,14 @@ async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, rememb
   const fx = await expandEffects(await withFonts(ws, fonts, remember));
   const r = await prepareAudio(ws.entry, muteDeck(fx.files as DeckFile[], options));
   return { files: r.files, audio: [fx.report, r.summary].filter(Boolean).join('\n') };
+}
+
+/** What the request's audio toggles ask for but the deck lacks (a model once wrote music=None into a draft). */
+function missingAudio(deck: string, o: RequestOptions): string {
+  const out: string[] = [];
+  if (o.narration && !/\sdata-say=/.test(deck)) out.push('narration is ON but the deck has no spoken lines: give the beats say= lines');
+  if (o.sound && !/\sdata-music=/.test(deck)) out.push('music and sound effects are ON but the deck has no music: set Video(music="curious" or "calm", sfx=True)');
+  return out.length ? `AUDIO CHECK: ${out.join('; ')}. Fix it with edits before you finish.` : '';
 }
 
 /**

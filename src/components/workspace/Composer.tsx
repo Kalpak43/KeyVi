@@ -13,6 +13,7 @@ import { RequestToggles, useRequestOptions } from '@/components/RequestToggles';
 import { timecode } from '@/components/time';
 import { cn } from '@/lib/utils';
 import { FrameThumb } from './FrameThumb';
+import { BeatThumb } from './BeatChip';
 import { useWorkspace } from './context';
 import { useTimeline } from './editor/EditorTab';
 import { coversIn, keyframeRange, secs } from './editor/geometry';
@@ -35,7 +36,7 @@ function SpanLabel({ a, fps }: { a: Annotation; fps: number }) {
 const PROVIDERS = { gemini: 'Gemini', anthropic: 'Claude', openai: 'GPT', fake: 'Fake (dev)' } as const;
 
 export function Composer() {
-  const { projectId, state, version, annotations, removeAnnotation, clearAnnotations, refresh } = useWorkspace();
+  const { projectId, state, version, annotations, removeAnnotation, clearAnnotations, refresh, beatMarks, removeBeatMark, clearBeatMarks, openStoryboard } = useWorkspace();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -76,10 +77,12 @@ export function Composer() {
         baseVersion: version ?? undefined,
         target,
         options: { ...options, plan: options.plan && !hasVideo },
+        ...(beatMarks.length ? { beats: beatMarks.map(({ storyboard, beat, region }) => ({ storyboard, beat, region })) } : {}),
         ...(running && target === 'studio' ? { mode: mode ?? 'queue' } : {}),
       });
       setText('');
       clearAnnotations();
+      clearBeatMarks();
       if (target === 'mcp') toast.success('Saved for the Claude chat');
       else if (running) toast.success(mode === 'now' ? 'Sent to the running job' : 'Queued');
       await refresh();
@@ -128,6 +131,28 @@ export function Composer() {
         </div>
       )}
       <div className="focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
+        {beatMarks.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5 px-4 pt-3" aria-label="Marked storyboard frames">
+            {beatMarks.map((b, i) => (
+              <li key={i} className="flex items-center gap-1.5 border bg-muted/50 py-0.5 pr-1 pl-0.5 text-xs">
+                <button type="button" onClick={() => openStoryboard(b.beat, b.storyboard)} className="flex items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Show beat ${b.beat}`}>
+                  <BeatThumb url={b.url} region={b.region} className="h-9 w-6" />
+                  <span className="text-muted-foreground">
+                    Beat {b.beat} · {b.region ? 'region' : 'frame'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove the mark on beat ${b.beat}`}
+                  onClick={() => removeBeatMark(i)}
+                  className="rounded p-0.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {annotations.length > 0 && (
           <ul className="flex flex-wrap gap-1.5 px-4 pt-3">
             {annotations.map((a, i) => (
@@ -159,7 +184,7 @@ export function Composer() {
           onKeyDown={onKey}
           rows={3}
           disabled={disabled}
-          placeholder={running ? 'Add a change while it works…' : annotations.length ? 'What should change here?' : reviewing ? 'What should change in the storyboard?' : 'Describe a change…'}
+          placeholder={running ? 'Add a change while it works…' : annotations.length || beatMarks.length ? 'What should change here?' : reviewing ? 'What should change in the storyboard?' : 'Describe a change…'}
           aria-label="Message"
           className="min-h-16 resize-none border-0 bg-transparent px-4 pt-3 pb-2 shadow-none focus-visible:ring-0 dark:bg-transparent"
         />

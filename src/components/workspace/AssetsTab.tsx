@@ -110,7 +110,7 @@ export function AssetsTab({ v }: { v: VersionDTO }) {
   );
 
   return (
-    <div {...drop.props} className={cn('h-full overflow-y-auto', drop.over && 'bg-primary/5')}>
+    <div {...drop.props} className={cn('scroll-fade-y h-full overflow-y-auto', drop.over && 'bg-primary/5')}>
       {fonts.length > 0 && (
         <style>{fonts.map((f, i) => `@font-face{font-family:"asset-font-${i}";src:url("${f.url}");font-display:swap}`).join('\n')}</style>
       )}

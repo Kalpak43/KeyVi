@@ -165,7 +165,7 @@ export function TimelineTrack({
         </Button>
         </div>
       </div>
-      <div ref={wrap} className="overflow-x-auto px-3 pb-2" onScroll={() => undefined}>
+      <div ref={wrap} className="scroll-fade-x overflow-x-auto px-3 pb-2" onScroll={() => undefined}>
         <div
           ref={inner}
           className="relative cursor-pointer touch-none select-none"

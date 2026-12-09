@@ -156,7 +156,15 @@ export interface StoredUsage {
 }
 
 /** What a request asks for besides its text (Studio composer toggles). Missing fields mean "on". */
-export type StoredOptions = { narration?: boolean; sound?: boolean; plan?: boolean; /** kind 'approve': the storyboard message it approves */ approves?: number };
+export type StoredOptions = {
+  narration?: boolean;
+  sound?: boolean;
+  plan?: boolean;
+  /** kind 'approve': the storyboard message it approves */
+  approves?: number;
+  /** storyboard frames (or regions of them) the request points at */
+  beats?: import('@/lib/studio/types').BeatMark[];
+};
 
 /** A planner's storyboard (types in src/lib/studio/types.ts, `Storyboard`); stored as JSON on its assistant message. */
 export type StoredStoryboard = import('@/lib/studio/types').Storyboard;

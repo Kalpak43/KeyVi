@@ -38,6 +38,7 @@ import { api, errMsg } from '@/hooks/api';
 import { toast } from '@/components/ui/toast';
 import { FrameThumb } from './FrameThumb';
 import { StoryboardCard } from './StoryboardCard';
+import { BeatThumb } from './BeatChip';
 import { keyframeRange } from './editor/geometry';
 import { useWorkspace } from './context';
 
@@ -398,7 +399,11 @@ function UserText({ text }: { text: string }) {
 }
 
 function UserMessage({ m, fps, position }: { m: MessageDTO; fps: number | null; position?: number }) {
-  const { selectVersion, setTab, state, projectId, refresh } = useWorkspace();
+  const { selectVersion, setTab, state, projectId, refresh, openStoryboard } = useWorkspace();
+  const beatMarks = (m.options?.beats ?? []).flatMap((b) => {
+    const url = state.messages.find((x) => x.id === b.storyboard)?.storyboard?.frames?.[b.beat - 1];
+    return url ? [{ ...b, url }] : [];
+  });
   const parked = !!m.error?.startsWith('parked');
   const canRun = state.agent.available && !state.running;
   const act = (f: () => Promise<unknown>) => f().then(() => refresh()).catch((e: unknown) => toast.error(errMsg(e)));
@@ -416,6 +421,19 @@ function UserMessage({ m, fps, position }: { m: MessageDTO; fps: number | null; 
           <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(11rem,1fr))]">
             {m.annotations.map((a, i) => (
               <AnnotationChip key={i} a={a} fps={fps} />
+            ))}
+          </div>
+        )}
+        {beatMarks.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {beatMarks.map((b, i) => (
+              <button key={i} type="button" onClick={() => openStoryboard(b.beat, b.storyboard)} className="flex items-center gap-2 border bg-background/60 py-1 pr-2 pl-1 text-xs outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring">
+                <BeatThumb url={b.url} region={b.region} className="h-12 w-7" />
+                <span>
+                  Beat {b.beat}
+                  <span className="block text-muted-foreground">{b.region ? 'region' : 'whole frame'}</span>
+                </span>
+              </button>
             ))}
           </div>
         )}
@@ -572,7 +590,7 @@ export function Messages({ messages, fps, origin }: { messages: MessageDTO[]; fp
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       }}
-      className="min-h-0 flex-1 overflow-y-auto px-4 py-6"
+      className="scroll-fade-y min-h-0 flex-1 overflow-y-auto px-4 py-6"
     >
       {messages.length === 0 && (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-muted-foreground">
