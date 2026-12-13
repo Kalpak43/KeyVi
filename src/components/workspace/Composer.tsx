@@ -9,7 +9,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Textarea } from '@/components/ui/textarea';
 import { useFileDrop } from '@/components/FileChips';
-import { RequestToggles, useRequestOptions } from '@/components/RequestToggles';
+import { useRequestOptions, VideoSettings } from '@/components/RequestToggles';
 import { timecode } from '@/components/time';
 import { cn } from '@/lib/utils';
 import { FrameThumb } from './FrameThumb';
@@ -33,7 +33,6 @@ function SpanLabel({ a, fps }: { a: Annotation; fps: number }) {
   );
 }
 
-const PROVIDERS = { gemini: 'Gemini', anthropic: 'Claude', openai: 'GPT', fake: 'Fake (dev)' } as const;
 
 export function Composer() {
   const { projectId, state, version, annotations, removeAnnotation, clearAnnotations, refresh, beatMarks, removeBeatMark, clearBeatMarks, openStoryboard } = useWorkspace();
@@ -202,13 +201,8 @@ export function Composer() {
           <Button variant="ghost" size="icon-sm" aria-label="Attach assets" onClick={() => input.current?.click()} disabled={uploading}>
             {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
           </Button>
-          {agent.available && <RequestToggles value={options} onChange={setOptions} plan={!hasVideo} />}
-          {agent.available && agent.provider && (
-            <span className="truncate text-[11px] text-muted-foreground">
-              {PROVIDERS[agent.provider]}
-              {agent.model ? ` · ${agent.model}` : ''}
-            </span>
-          )}
+          {agent.available && <VideoSettings value={options} onChange={setOptions} plan={!hasVideo} />}
+          {agent.provider === 'fake' && <span className="truncate text-[11px] text-muted-foreground">Fake (dev)</span>}
           <div className="ml-auto flex h-8 items-center">
             {showStop ? (
               <Tooltip>

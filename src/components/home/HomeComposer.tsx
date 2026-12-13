@@ -6,17 +6,10 @@ import { ArrowUpIcon, Loader2Icon, PaperclipIcon } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/hooks/api';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { FileChips, useFileDrop } from '@/components/FileChips';
-import { RequestToggles, useRequestOptions } from '@/components/RequestToggles';
+import { useRequestOptions, VideoSettings } from '@/components/RequestToggles';
 import { cn } from '@/lib/utils';
-
-const SIZES = [
-  { value: '1920x1080', label: '16:9 · 1920×1080' },
-  { value: '1080x1920', label: '9:16 · 1080×1920' },
-  { value: '1080x1080', label: '1:1 · 1080×1080' },
-];
 
 export function HomeComposer() {
   const router = useRouter();
@@ -39,6 +32,7 @@ export function HomeComposer() {
       form.set('narration', options.narration ? '1' : '0');
       form.set('sound', options.sound ? '1' : '0');
       form.set('plan', options.plan ? '1' : '0');
+      form.set('tier', options.tier);
       for (const f of files) form.append('files', f);
       const { id } = await api.createProject(form);
       router.push(`/projects/${id}`);
@@ -85,19 +79,7 @@ export function HomeComposer() {
         <Button type="button" variant="ghost" size="sm" aria-label="Attach assets" onClick={() => input.current?.click()}>
           <PaperclipIcon /> <span className="hidden sm:inline">Attach assets</span>
         </Button>
-        <Select value={size} items={SIZES} onValueChange={(v) => v && setSize(v)}>
-          <SelectTrigger size="sm" aria-label="Video size" className="min-w-0 sm:min-w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SIZES.map((s) => (
-              <SelectItem key={s.value} value={s.value}>
-                {s.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <RequestToggles value={options} onChange={setOptions} />
+        <VideoSettings value={options} onChange={setOptions} format={size} onFormat={setSize} />
         <span className="ml-auto hidden text-xs text-muted-foreground sm:block">⌘/Ctrl + Enter</span>
         {/* on phones the main action takes its own full-width row under the tools */}
         <Button onClick={() => void submit()} disabled={!prompt.trim() || busy} className="w-full sm:w-auto">

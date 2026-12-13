@@ -20,6 +20,8 @@ import { buildContactSheet, sheetLegend, SheetError } from './sheet';
 import type { Workspace } from './workspace';
 import { MAX_DECK_WRITE, runSlideTool, SLIDE_TOOLS, slideIdsNote } from './slide-tools';
 import { motionCheck } from './slides';
+import { layoutCheck, layoutText, parseMeasurements } from './layout-check';
+import type { ReviewSubject } from './review';
 
 export type ToolPart = { type: 'text'; text: string } | { type: 'image'; mediaType: string; data: string };
 export interface ToolOutcome {
@@ -31,6 +33,8 @@ export interface ToolOutcome {
   version?: { number: number; status: 'rendered' | 'failed' };
   /** public URL of a contact sheet image in the result (render, contact_sheet) */
   imageUrl?: string;
+  /** a new output to review (a rendered version, or a storyboard draft): the agent loop hands it to the reviewer */
+  review?: ReviewSubject;
 }
 
 export interface ToolContext {
@@ -42,7 +46,9 @@ export interface ToolContext {
   /** the request's toggles: with narration or sound off, the deck's voice or music and effects are removed before rendering */
   options?: RequestOptions;
   /** a storyboard draft: generate builds silently, renders a small preview (no version) and hands one frame per beat to onFrames */
-  draft?: { beats: number; prefix: string; onFrames: (frames: (string | null)[], note: string) => Promise<void> };
+  draft?: { beats: number; labels?: string[]; prefix: string; onFrames: (frames: (string | null)[], note: string) => Promise<void> };
+  /** the user's request text (the layout check compares the canvas with what it asks for) */
+  request?: string;
 }
 
 const fontsInput = {
@@ -194,16 +200,17 @@ export const TOOLS: LlmTool[] = [
 ];
 
 /**
- * The tools of a kit video (every new video, and changes to a video whose gen.py uses s2v_kit): gen.py is the whole
- * video, so the agent only writes or edits it (generate), looks closer at a render, and lists voices on request.
+ * The tools of a generator video (every new video, and changes to one with a gen.py): gen.py is the whole video, a free
+ * Python program that writes the deck, so the agent only writes or edits it (generate), looks closer at a render, and
+ * lists voices on request.
  */
-const KIT_TOOL_NAMES = new Set(['generate', 'contact_sheet', 'get_frames', 'list_voices']);
-export const KIT_TOOLS: LlmTool[] = TOOLS.filter((t) => KIT_TOOL_NAMES.has(t.name)).map((t) => {
+const GEN_TOOL_NAMES = new Set(['generate', 'contact_sheet', 'get_frames', 'list_voices']);
+export const GEN_TOOLS: LlmTool[] = TOOLS.filter((t) => GEN_TOOL_NAMES.has(t.name)).map((t) => {
   if (t.name === 'generate') {
     return {
       name: 'generate',
       description:
-        'gen.py is the whole video. Write it (first call: `code` = the whole program) or change it (later: `edits`, exact replacements, never the whole program again), then the platform runs it with s2v_kit, renders a NEW version and returns: the kit summary, PICTURE CHECK, LAYOUT warnings, the verify line and the contact sheet. One call per cycle. A build error returns the traceback and keeps your code and edits. `render: false` only builds and checks (no version).',
+        'gen.py is the whole video: a Python program that writes deck.html (and any sub-decks, CSS, SVG). Write it (first call: `code` = the whole program) or change it (later: `edits`, exact replacements, never the whole program again), then the platform runs it, checks the deck, adds fonts and sound, renders a NEW version and returns: what the program printed, the GENERATOR CHECK, lint warnings grouped by code, the verify line (length, audio) and the contact sheet. One call per cycle. A failing program returns its traceback and keeps your code and edits; lint errors stop the render. `render: false` only builds and checks (no version).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -218,6 +225,7 @@ export const KIT_TOOLS: LlmTool[] = TOOLS.filter((t) => KIT_TOOL_NAMES.has(t.nam
             },
           },
           note: { type: 'string', description: 'One line saying what this version is or changes.' },
+          fonts: fontsInput,
           render: { type: 'boolean', description: 'false: build and check only, no render (default true).' },
         },
         required: ['note'],
@@ -225,7 +233,7 @@ export const KIT_TOOLS: LlmTool[] = TOOLS.filter((t) => KIT_TOOL_NAMES.has(t.nam
     };
   }
   if (t.name === 'list_voices') {
-    return { ...t, description: 'The narration voices. Only when the user asks for a particular voice: then Video(voice="<name>").' };
+    return { ...t, description: 'The narration voices. Only when the user asks for a particular voice: then data-voice="<name>" on the deck root.' };
   }
   return t;
 });
@@ -394,6 +402,7 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
         ws.dirty = false;
         const o = r.outcome;
         const warnings = o.diagnostics.filter((d) => d.level === 'warning');
+        const layout = layoutOf(o.artifacts, { width: o.width, height: o.height }, ctx.request);
         let motion: string | null = null;
         try {
           motion = motionCheck(await ws.readText(ws.entry));
@@ -412,6 +421,7 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
               `Warnings (${warnings.length}):`,
               fmtDiag(warnings),
               ...(motion ? [motion] : []),
+              layout,
               'The contact sheet follows as an image. Check it against the request.',
             ].join('\n'),
           },
@@ -426,7 +436,14 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
           if (r.sheetPng) parts.push({ type: 'image', mediaType: 'image/png', data: r.sheetPng.toString('base64') });
         }
         parts.push(...(await afterAnnotations(ctx, v.number)));
-        return { parts, isError: false, detail: `v${v.number}: ${o.frames} frames, ${warnings.length} warnings`, version: { number: v.number, status: 'rendered' }, imageUrl };
+        return {
+          parts,
+          isError: false,
+          detail: `v${v.number}: ${o.frames} frames, ${warnings.length} warnings`,
+          version: { number: v.number, status: 'rendered' },
+          imageUrl,
+          review: { kind: 'version', number: v.number, canvas: { width: o.width, height: o.height }, layout },
+        };
       }
       case 'contact_sheet': {
         const a = z
@@ -586,8 +603,8 @@ async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, rememb
 /** What the request's audio toggles ask for but the deck lacks (a model once wrote music=None into a draft). */
 function missingAudio(deck: string, o: RequestOptions): string {
   const out: string[] = [];
-  if (o.narration && !/\sdata-say=/.test(deck)) out.push('narration is ON but the deck has no spoken lines: give the beats say= lines');
-  if (o.sound && !/\sdata-music=/.test(deck)) out.push('music and sound effects are ON but the deck has no music: set Video(music="curious" or "calm", sfx=True)');
+  if (o.narration && !/\sdata-say=/.test(deck)) out.push('narration is ON but the deck has no spoken lines: give the keyframes data-say lines');
+  if (o.sound && !/\sdata-music=/.test(deck)) out.push('music and sound effects are ON but the deck has no music: add data-music="<mood>" to <main data-deck> and data-sfx where things land');
   return out.length ? `AUDIO CHECK: ${out.join('; ')}. Fix it with edits before you finish.` : '';
 }
 
@@ -598,7 +615,7 @@ function missingAudio(deck: string, o: RequestOptions): string {
 async function draftFrames(ctx: ToolContext, d: NonNullable<ToolContext['draft']>, head: string, fonts: z.infer<typeof fontsSchema>): Promise<ToolOutcome> {
   const ws = ctx.ws;
   const fx = await expandEffects(await withFonts(ws, fonts, true));
-  const files = muteDeck(fx.files as DeckFile[], { narration: false, sound: false, plan: false });
+  const files = muteDeck(fx.files as DeckFile[], { narration: false, sound: false });
   const pre = await s2v.lintDeck({ entry: ws.entry, files });
   if (pre.errors > 0) return { parts: [{ type: 'text', text: `${head}The draft has ${pre.errors} error(s):\n\n${fmtDiag(pre.diagnostics)}\n\nFix them with edits.` }], isError: true, detail: `${pre.errors} lint errors` };
   // full canvas size (--size changes the canvas, it does not scale); short holds keep it quick, frames are scaled on extraction
@@ -609,10 +626,29 @@ async function draftFrames(ctx: ToolContext, d: NonNullable<ToolContext['draft']
   const videoKey = `${d.prefix}/draft.mp4`;
   await putObject(videoKey, Buffer.from(art('video.mp4')!.data, 'base64'), 'video/mp4');
   const holds = new Map(plan.segments.filter((s) => s.type === 'hold').map((s) => [s.slide, s] as const));
-  const mids = plan.clips.map((c) => {
+  const slideMids = plan.clips.map((c) => {
     const hold = holds.get(c.slide);
     return hold ? hold.startFrame + Math.floor(hold.frames / 2) : Math.max(c.startFrame, c.endFrame - 1);
   });
+  // one frame per beat: beats.json times (silent decks: the preview keeps their timing), else the middle of each slide
+  // when slides and beats match, else evenly spread over the preview
+  const last = Math.max(0, plan.totalFrames - 1);
+  const fps = plan.canvas.fps || 30;
+  const narrated = /\sdata-say=/.test(await ws.readText(ws.entry));
+  let times: number[] | null = null;
+  if (!narrated && ws.has('beats.json')) {
+    try {
+      const t = JSON.parse(await ws.readText('beats.json')) as unknown;
+      if (Array.isArray(t) && t.length && t.every((x) => typeof x === 'number' && x >= 0)) times = t as number[];
+    } catch {
+      /* not JSON: ignored */
+    }
+  }
+  const mids = times
+    ? times.map((t) => Math.min(last, Math.round(t * fps)))
+    : slideMids.length === d.beats
+      ? slideMids
+      : Array.from({ length: d.beats }, (_, i) => Math.min(last, Math.round(((i + 0.5) / d.beats) * plan.totalFrames)));
   const imgs = await extractFrames(videoKey, mids, 540);
   const stamp = Date.now();
   const urls = await Promise.all(
@@ -625,24 +661,48 @@ async function draftFrames(ctx: ToolContext, d: NonNullable<ToolContext['draft']
     }),
   );
   const n = urls.length;
-  const note = n === d.beats ? '' : `The storyboard has ${d.beats} beats but the draft has ${n} keyframes, so frames and beats do not line up: one v.beat per numbered beat.`;
+  const note =
+    n !== d.beats
+      ? `The storyboard has ${d.beats} beats but beats.json lists ${n} times, so frames and beats do not line up: one time per numbered beat.`
+      : !times && slideMids.length !== d.beats
+        ? narrated
+          ? `The narrated draft has ${slideMids.length} slides for ${d.beats} beats, so the frames are evenly spread: give each numbered beat its own slide.`
+          : `No beats.json and ${slideMids.length} slides for ${d.beats} beats, so the frames are evenly spread: write beats.json with one time per beat.`
+        : '';
   await d.onFrames(urls, note);
   const sheet = art('sheet.png');
+  const layout = layoutOf(r.artifacts, plan.canvas, ctx.request);
   return {
     parts: [
-      { type: 'text', text: `${head}Draft rendered silently (no version) and ${n} frames attached to the storyboard for the user.${note ? ` ${note}` : ''}` },
+      { type: 'text', text: `${head}Draft rendered silently (no version) and ${n} frames attached to the storyboard for the user.${note ? ` ${note}` : ''}\n\n${layout}` },
       ...(sheet ? [{ type: 'image' as const, mediaType: 'image/png', data: sheet.data }] : []),
     ],
     isError: false,
     detail: `draft: ${n} frames for ${d.beats} beats`,
+    review: { kind: 'draft', frames: urls, beats: d.labels ?? [], canvas: { width: plan.canvas.width, height: plan.canvas.height }, layout },
   };
+}
+
+/** The layout check of a render's artifacts (measurements.json and plan.json), as the text block for the result. */
+function layoutOf(artifacts: { name: string; data: string }[], canvas: { width: number; height: number }, request?: string): string {
+  const raw = (name: string) => {
+    const a = artifacts.find((x) => x.name === name);
+    return a ? Buffer.from(a.data, 'base64') : null;
+  };
+  let slides = 0;
+  try {
+    slides = (JSON.parse(raw('plan.json')?.toString('utf8') ?? '{}') as { clips?: unknown[] }).clips?.length ?? 0;
+  } catch {
+    /* no plan: count unknown */
+  }
+  return layoutText(layoutCheck(parseMeasurements(raw('measurements.json')), canvas, slides, request));
 }
 
 /**
  * The request's audio toggles, enforced on the deck itself: narration off removes the spoken lines (data-say, data-take,
  * data-voice), sound off removes music and effects (data-music, data-sfx), whatever the model wrote.
  */
-function muteDeck(files: DeckFile[], o?: RequestOptions): DeckFile[] {
+function muteDeck(files: DeckFile[], o?: Pick<RequestOptions, 'narration' | 'sound'>): DeckFile[] {
   if (!o || (o.narration && o.sound)) return files;
   const attrs = [...(o.narration ? [] : ['say', 'take', 'voice']), ...(o.sound ? [] : ['music', 'sfx'])].join('|');
   const re = new RegExp(`\\s+data-(?:${attrs})(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+))?(?=[\\s/>])`, 'g');

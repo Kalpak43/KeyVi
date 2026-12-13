@@ -2,6 +2,7 @@ import { getProject } from '@/lib/projects';
 import { isRunning, NoProviderError, reconcileInterrupted, RunConflictError, startRun } from '@/lib/studio/agent';
 import { configuredProvider } from '@/lib/studio/llm';
 import { createUserMessage, getMessage, listMessages, messageDto, optionsOf } from '@/lib/studio/messages';
+import { isTier } from '@/lib/studio/types';
 import { errMessage, fail, json } from '@/lib/studio/http';
 import { db } from '@/lib/db';
 import { messages } from '@/db/schema';
@@ -11,7 +12,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Approve a storyboard: a user message (kind 'approve') records it and the builder starts from the storyboard. */
-export async function POST(_req: Request, ctx: { params: Promise<{ id: string; messageId: string }> }) {
+export async function POST(req: Request, ctx: { params: Promise<{ id: string; messageId: string }> }) {
   const { id, messageId } = await ctx.params;
   const mid = Number(messageId);
   if (!Number.isInteger(mid)) return fail(400, 'Bad message id.');
@@ -26,7 +27,10 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string; m
   if (isRunning(id)) return fail(409, 'A job is already running for this project.');
   // the toggles of the request this storyboard answers
   const asked = all.filter((m) => m.role === 'user' && m.id < mid && m.kind !== 'approve').at(-1);
-  const options = optionsOf(asked);
+  // a tier sent with the approval (JSON { tier }) overrides the request's: the build may get a stronger model than the plan
+  const body = (await req.json().catch(() => ({}))) as { tier?: unknown };
+  if (body.tier !== undefined && !isTier(body.tier)) return fail(400, 'tier must be steer, cruise or autopilot.');
+  const options = { ...optionsOf(asked), ...(isTier(body.tier) ? { tier: body.tier } : {}) };
   const approve = await createUserMessage({ projectId: id, text: 'Approved the storyboard.', annotations: null, baseVersion: null, target: 'studio', kind: 'approve', options: { ...options, approves: mid } });
   try {
     const assistant = await startRun({ projectId: id, userMessageId: approve.id, text: approve.text, annotations: null, baseVersion: null, mode: 'build', options });

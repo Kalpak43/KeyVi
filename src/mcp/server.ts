@@ -22,7 +22,7 @@ import { AudioError, listVoices, prepareAudio } from '@/lib/audio';
 import { catalogueLine, decideEffect, EffectError, expandEffects, listEffects, proposeEffect, renderPreview } from '@/lib/effects';
 import { summariseDiagnostics } from '@/lib/diagnostics';
 import { CRAFT_MARK, videoCraft } from '@/lib/video-craft';
-import { recipeWithExample } from '@/lib/kit';
+import { effectsCatalogue, generatorGuide } from '@/lib/generator-guide';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
 import { renderAndStore, type RenderReport } from '@/lib/render';
 import { annotationImages, describeAnnotations, spanLegend } from '@/lib/studio/annotations';
@@ -105,7 +105,7 @@ async function withAudio(entry: string, files: FileInput[]): Promise<{ files: Fi
 async function applyGenerator(files: FileInput[], generator: string | undefined): Promise<{ files: FileInput[]; report: string; fonts: FontSpec[] } | { error: string }> {
   if (!generator) return { files, report: '', fonts: [] };
   try {
-    const run = await runGenerator(generator, files);   // runGenerator adds the house-style kit (src/lib/kit.ts)
+    const run = await runGenerator(generator, files);
     return { files: withGenerated(files, run) as FileInput[], report: `${generatorReport(generator, run)}\n\n`, fonts: run.fonts };
   } catch (e) {
     if (e instanceof GeneratorError) return { error: `${e.message}\nNothing was rendered. Fix the generator and call again.` };
@@ -301,13 +301,13 @@ export function createMcpServer(): McpServer {
   server.registerTool(
     'get_video_recipe',
     {
-      title: 'Get the one-shot video recipe',
+      title: 'How to write the video generator',
       description:
-        'Read this before making a video from a prompt in one go: the one-shot method (brief, research only if the topic needs it, a story chain, cohesive narration, a visual plan in the topic\'s own terms) and the house-style kit (s2v_kit, importable by every generator) that draws and animates everything in the channel\'s style. With it a video is planned, written and rendered once, without a review round.',
+        'Read this before writing a generator (gen.py): how to write the program that produces the deck freely, which s2v feature makes which kind of motion (media timelines, morphs, draw-on lines, sub-decks, transitions, effects), a timeline pattern, layout, timing and sound, plus the effects library. get_guide is the exact reference for every attribute.',
       inputSchema: {},
-      annotations: ann('Get the one-shot video recipe', { readOnlyHint: true, idempotentHint: true }),
+      annotations: ann('How to write the video generator', { readOnlyHint: true, idempotentHint: true }),
     },
-    async () => text(recipeWithExample()),
+    async () => text([generatorGuide(), await effectsCatalogue()].filter(Boolean).join('\n\n---\n\n')),
   );
 
   server.registerTool(

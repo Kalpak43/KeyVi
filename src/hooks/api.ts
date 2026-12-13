@@ -1,4 +1,4 @@
-import type { Annotation, BeatMark, MessageDTO, ProjectState, RequestOptions, Timeline, UploadDTO } from '@/lib/studio/types';
+import type { Annotation, BeatMark, MessageDTO, ProjectState, RequestOptions, Tier, Timeline, UploadDTO } from '@/lib/studio/types';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -42,8 +42,12 @@ export const api = {
     fetch(`/api/projects/${id}/messages/${messageId}/send-now`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
   removeMessage: (id: string, messageId: number) =>
     fetch(`/api/projects/${id}/messages/${messageId}`, { method: 'DELETE' }).then((r) => parse<{ ok: true }>(r)),
-  approve: (id: string, messageId: number) =>
-    fetch(`/api/projects/${id}/messages/${messageId}/approve`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
+  approve: (id: string, messageId: number, tier?: Tier) =>
+    fetch(`/api/projects/${id}/messages/${messageId}/approve`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(tier ? { tier } : {}),
+    }).then((r) => parse<{ message: MessageDTO }>(r)),
   resumeQueue: (id: string) => fetch(`/api/projects/${id}/queue/resume`, { method: 'POST' }).then((r) => parse<{ message: MessageDTO }>(r)),
   cancel: (id: string) => fetch(`/api/projects/${id}/cancel`, { method: 'POST' }).then((r) => parse<{ ok: true }>(r)),
   patch: (id: string, body: { title?: string; chatUrl?: string | null }) =>

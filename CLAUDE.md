@@ -57,7 +57,7 @@ There is no test suite. Verify with typecheck, lint and a real pass of the flow 
 - Keep the provider layer vendor-neutral: the agent loop speaks `src/lib/studio/llm/types.ts`. A new provider is one adapter file plus one line in `REGISTRY` in `llm/index.ts`. No vendor types outside `llm/`.
 - The plan decides vocabulary. The UI says **keyframe**; the API, `plan.json`, the tools and the prompts say **slide**. Do not rename API fields.
 - `src/lib/studio/types.ts` is client-safe: no server imports in it.
-- Do not spend real model credits in tests. Use `LLM_PROVIDER=fake` (a scripted provider that drives the real tools; prompt words `slow`, `fail`, `square`, `portrait` change it). It is dev-only and never auto-selected.
+- Do not spend real model credits in tests. Use `LLM_PROVIDER=fake` (a scripted provider that drives the real tools; prompt words `slow`, `fail`, `square`, `portrait`, `defect` change it). It is dev-only and never auto-selected.
 - Lean verification: typecheck, lint, one real pass of the changed flow, and a screenshot for UI work. No exhaustive matrices or repeated full runs.
 - Keep `docs/STUDIO.md` and `README.md` in sync in the same change when you change a type, a route, a status code, an env var or the data model.
 - If the deck format changes in `../html-video`, `docs/GUIDE.md` there must stay current: the agent and MCP clients read it through the service's `/guide`.
@@ -201,6 +201,21 @@ sound-model bed: this account's free plan gets 402 from `/v1/music`), caches eve
 Checked end to end through the MCP connector (render with a generator, then `patch_render` of one line: only that take
 re-recorded) and Studio's `generate`. Not yet: ElevenLabs credits in the run's cost (only characters in the line); the
 Docker `s2v` image must be rebuilt to get the audio code.
+
+### Output review harness (2026-12-13)
+
+Run `wl2lm6drv6vj` (Gemini, "vertical short" on BSTs) built a 16:9 video with headings under tree nodes, a near-empty
+keyframe and 16 px labels, and finished after ONE render ($0.05): the builder never looked, and the draft phase also
+stopped at its first frames. Now every draft and version passes a deterministic layout check (measurements.json:
+overlaps, off-canvas, small text, wrong canvas shape) and a separate reviewer call (own prompt and tool, sees frames, not
+the builder's reasoning), and the run cannot finish before the review; problems go back as one fix request, at most 2
+reviews per phase, leftovers listed in the final message. "Output review" in `docs/STUDIO.md`. Checked with the fake
+provider (draft and build, both rounds); not yet measured on Gemini (cost per review, how strict it is).
+
+### Tiers (2026-12-13)
+
+A slider in the composers picks Steer / Cruise / Autopilot (Gemini 3.8 Flash / 4 Hydrogen / 4 Carbon by default, prices
+from a vendor list, not Google's page). The UI never shows model names. "Tiers" in `docs/STUDIO.md`.
 
 ### Proposed next steps (not started)
 

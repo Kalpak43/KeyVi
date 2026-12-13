@@ -1,8 +1,9 @@
 /**
  * DEV ONLY: scripted provider for exercising Studio's running UI without an API key.
- * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools: in kit mode one generate with a
- * tiny kit program; otherwise files, lint, render.
- * Prompt words: "slow" (long pauses, for cancelling), "fail" (the run errors), "square" / "portrait" (canvas).
+ * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools: in generator mode one generate with
+ * a tiny free generator (media animations, beats.json); otherwise files, lint, render.
+ * Prompt words: "slow" (long pauses, for cancelling), "fail" (the run errors), "square" / "portrait" (canvas), "defect"
+ * (the first output review finds one hard problem, so the fix round runs).
  */
 import type { LlmMessage, LlmProvider, LlmTurnRequest, LlmTurnResult } from './types';
 
@@ -77,25 +78,42 @@ export function fakeProvider(_key: string, model: string): LlmProvider {
         await say(req, msg, ms);
         return { content: [{ type: 'text', text: msg }], stop: 'end' };
       }
-      // kit mode (no file tools offered): one generate with a tiny kit program, then a closing message
+      // the output reviewer: with the word "defect" in the request, round 1 finds one hard problem, otherwise it passes
+      if (req.tools.some((t) => t.name === 'submit_review')) {
+        await sleep(ms, req.signal);
+        const round1 = req.messages.some((m) => m.content.some((p) => p.type === 'text' && /Review round 1 of/.test(p.text)));
+        const defects = /\bdefect\b/i.test(text) && round1 ? [{ where: 'K1', severity: 'hard', problem: 'fake: the dot is too close to the top edge.', fix: 'fake: move it down 40 px.' }] : [];
+        return call('submit_review', { defects, verdict: defects.length ? 'fix' : 'pass' });
+      }
+      // generator mode (no file tools offered): one generate with a tiny free generator, then a closing message
       if (!req.tools.some((t) => t.name === 'write_file')) {
+        // a review sent problems back: move the dot down 40 px, as the fake review asked
+        const last = req.messages[req.messages.length - 1];
+        if (step > 0 && last?.role === 'user' && last.content.some((p) => p.type === 'text' && p.text.startsWith('QA REVIEW'))) {
+          await say(req, 'Fixing what the review found. ', ms);
+          return { content: [{ type: 'text', text: 'Fixing what the review found. ' }, ...call('generate', { note: 'fake: review fix', edits: [{ old_string: 'W // 2, H // 2', new_string: 'W // 2, H // 2 + 40' }] }).content], stop: 'tool_use' };
+        }
         if (step === 0) {
           if (/\bfail\b/i.test(text)) throw new Error('Fake provider: scripted failure');
-          await say(req, 'Writing gen.py with the kit. ', ms);
-          const fmt = w === h ? '"square"' : h > w ? '"short"' : `(${w}, ${h})`;
+          await say(req, 'Writing gen.py. ', ms);
+          // one 3 s slide: a dot blurs in, three copies come out of it, then a slow push in; media animations only
           const code = [
-            'from s2v_kit import *',
-            `v = Video(${fmt}, "dark", None)`,
-            'x0, y0, x1, y1 = v.safe',
-            'cx, cy = (x0 + x1) / 2, (y0 + y1) / 2',
-            'v.beat(None, [circle("dot", cx, cy, 60)], hold=1)',
-            'v.beat(None, [circle("dot", cx, cy, 60)] + [emerge(circle("c%d" % i, cx + (i - 1) * 200, cy + 220, 40, "secondary"), "dot", i * 0.06) for i in range(3)], hold=1.2)',
-            'v.beat(None, [circle("dot", cx, cy, 60)] + [circle("c%d" % i, cx + (i - 1) * 200, cy + 220, 40, "secondary") for i in range(3)], hold=1, camera=(cx, cy + 220, 1.6))',
-            'v.build()',
+            'import json',
+            `W, H = ${w}, ${h}`,
+            'cx, cy = W // 2, H // 2',
+            'css = ".a{position:absolute;border-radius:50%}@keyframes dot{0%{opacity:0;transform:scale(1.6);filter:blur(12px)}20%{opacity:1;transform:scale(1);filter:blur(0)}100%{transform:scale(1)}}"',
+            'css += "".join("@keyframes c%d{0%%,%d%%{opacity:0;transform:translate(%dpx,-220px) scale(.2)}%d%%,100%%{opacity:1;transform:none}}" % (i, 30 + i * 4, (1 - i) * 200, 45 + i * 4) for i in range(3))',
+            'css += "@keyframes cam{0%,60%{transform:none}100%{transform:scale(1.25)}}"',
+            'dots = \'<div class="a" style="left:%dpx;top:%dpx;width:120px;height:120px;background:#A99BFF;animation:dot 3s cubic-bezier(.16,1,.3,1) both"></div>\' % (cx - 60, cy - 60)',
+            'dots += "".join(\'<div class="a" style="left:%dpx;top:%dpx;width:80px;height:80px;background:#74E0C1;animation:c%d 3s cubic-bezier(.16,1,.3,1) both"></div>\' % (cx + (i - 1) * 200 - 40, cy + 180, i) for i in range(3))',
+            'slide = \'<section data-slide data-duration="3" data-sfx="pop 0.1"><div data-media style="position:absolute;inset:0;transform-origin:50%% 60%%;animation:cam 3s ease-in-out both">%s</div></section>\' % dots',
+            'open("deck.html", "w").write(\'<!doctype html><html><head><meta charset="utf-8"><style>%s</style></head><body><main data-deck data-width="%d" data-height="%d" data-fps="30" data-background="#0B0D12" data-music="calm pulse">%s</main></body></html>\' % (css, W, H, slide))',
+            'json.dump([0.4, 1.6, 2.8], open("beats.json", "w"))',
+            'print("1 slide, 3 s")',
           ].join('\n');
-          return { content: [{ type: 'text', text: 'Writing gen.py with the kit. ' }, ...call('generate', { code, note: `fake: ${text.slice(0, 60)}` }).content], stop: 'tool_use' };
+          return { content: [{ type: 'text', text: 'Writing gen.py. ' }, ...call('generate', { code, note: `fake: ${text.slice(0, 60)}` }).content], stop: 'tool_use' };
         }
-        const msg = 'Done: a dot that sends out three copies, then the camera pushes in on them. [fake provider, kit mode]';
+        const msg = 'Done: a dot that sends out three copies, then the camera pushes in on them. [fake provider, generator mode]';
         await say(req, msg, ms);
         return { content: [{ type: 'text', text: msg }], stop: 'end' };
       }

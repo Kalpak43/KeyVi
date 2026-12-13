@@ -9,6 +9,7 @@ import {
   FolderTreeIcon,
   ImagesIcon,
   LayoutGridIcon,
+  ScanSearchIcon,
   ShieldCheckIcon,
   Trash2Icon,
   RotateCcwIcon,
@@ -24,7 +25,7 @@ import {
   SendHorizontalIcon,
   XIcon,
 } from 'lucide-react';
-import type { AgentEvent, MessageDTO, ResolvedAnnotation } from '@/lib/studio/types';
+import { tierName, type AgentEvent, type MessageDTO, type ResolvedAnnotation } from '@/lib/studio/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogTrigger, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -86,12 +87,13 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   render: ClapperboardIcon,
   get_frames: ImagesIcon,
   contact_sheet: LayoutGridIcon,
+  review: ScanSearchIcon,
 };
 
 function resultTone(detail: string, status: string): string {
   if (status === 'error') return 'text-destructive';
   if (/\b([1-9]\d*) errors?\b/.test(detail)) return 'text-destructive';
-  if (/\b([1-9]\d*) warnings?\b/.test(detail)) return 'text-amber-700 dark:text-amber-400';
+  if (/\b([1-9]\d*) (warnings?|hard)\b/.test(detail)) return 'text-amber-700 dark:text-amber-400';
   return 'text-muted-foreground';
 }
 
@@ -248,10 +250,10 @@ function usageLabel(m: MessageDTO): { short: string; title: string } | null {
   return {
     short: `${tokens(u.input + out)} tokens${cost}`,
     title:
-      `${u.provider}/${u.model}, ${u.calls} model call${u.calls === 1 ? '' : 's'}\n` +
+      `${tierName(u.tier) ?? 'Steer'}, ${u.calls} model call${u.calls === 1 ? '' : 's'}\n` +
       `input ${u.input.toLocaleString()} (cached ${u.cached.toLocaleString()})\n` +
       `output ${u.output.toLocaleString()} + thinking ${u.thoughts.toLocaleString()}` +
-      (u.costUsd !== null ? `\ncost ≈ $${u.costUsd.toFixed(4)}` : '\nno prices set (LLM_PRICE_INPUT / LLM_PRICE_OUTPUT)'),
+      (u.costUsd !== null ? `\ncost ≈ $${u.costUsd.toFixed(4)}` : '\nno prices for this model (LLM_PRICE_*)'),
   };
 }
 

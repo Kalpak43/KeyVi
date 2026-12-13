@@ -5,7 +5,7 @@ import path from 'node:path';
 import { classify, pathProblem } from './files';
 import { z } from 'zod';
 import { fontSpecSchema, type FontSpec } from './fonts';
-import { KIT_PATH, kitSource } from './kit';
+import { importsKit, KIT_PATH, kitSource } from './kit';
 
 /**
  * Deck generators ("code mode"): the model writes a Python program that builds the deck (helpers for repeated parts,
@@ -185,7 +185,8 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
   if (!genPath.endsWith('.py')) throw new GeneratorError(`the generator must be a Python file ending in .py (got "${genPath}")`);
   if (!inputs.some((f) => f.path === genPath)) throw new GeneratorError(`generator "${genPath}" is not in the workspace; write it first.`);
   // the house-style kit is importable by every generator (MCP and Studio); a file of the same name in the inputs wins
-  if (!inputs.some((f) => f.path === KIT_PATH)) inputs = [...inputs, { path: KIT_PATH, content: kitSource() }];
+  // legacy: a gen.py written with the old kit still gets it (new generators are free Python and never import it)
+  if (!inputs.some((f) => f.path === KIT_PATH) && inputs.some((f) => f.path.endsWith('.py') && importsKit(f.content))) inputs = [...inputs, { path: KIT_PATH, content: kitSource() }];
 
   const started = Date.now();
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 's2v-gen-')));

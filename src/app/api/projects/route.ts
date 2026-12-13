@@ -5,6 +5,7 @@ import { startRun } from '@/lib/studio/agent';
 import { createUserMessage, PARKED } from '@/lib/studio/messages';
 import { saveUpload, MAX_UPLOAD_BYTES } from '@/lib/studio/uploads';
 import { errMessage, fail, json, titleFromPrompt } from '@/lib/studio/http';
+import { DEFAULT_OPTIONS, isTier, type Tier } from '@/lib/studio/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,9 @@ export async function POST(req: Request) {
 
   // composer toggles: "0" turns one off (missing = on)
   const flag = (k: string) => form.get(k) !== '0';
-  const options = { narration: flag('narration'), sound: flag('sound'), plan: flag('plan') };
+  const tierRaw = form.get('tier');
+  if (tierRaw !== null && !isTier(String(tierRaw))) return fail(400, 'tier must be steer, cruise or autopilot.');
+  const options = { narration: flag('narration'), sound: flag('sound'), plan: flag('plan'), tier: tierRaw !== null && isTier(String(tierRaw)) ? (String(tierRaw) as Tier) : DEFAULT_OPTIONS.tier };
 
   const files = form.getAll('files').filter((f): f is File => typeof f !== 'string' && f.size > 0);
   for (const f of files) if (f.size > MAX_UPLOAD_BYTES) return fail(400, `${f.name} is larger than 25 MB.`);

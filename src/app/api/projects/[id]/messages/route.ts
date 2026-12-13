@@ -33,7 +33,7 @@ const body = z.object({
   /** while a job is running: 'queue' (default) waits for its own run, 'now' is added to the running job */
   mode: z.enum(['queue', 'now']).optional(),
   /** composer toggles (missing = on) */
-  options: z.object({ narration: z.boolean().optional(), sound: z.boolean().optional(), plan: z.boolean().optional() }).optional(),
+  options: z.object({ narration: z.boolean().optional(), sound: z.boolean().optional(), plan: z.boolean().optional(), tier: z.enum(['steer', 'cruise', 'autopilot']).optional() }).optional(),
   /** storyboard frames (or regions of them) the request points at */
   beats: z.array(z.object({ storyboard: z.number().int().positive(), beat: z.number().int().positive(), region: region.nullable() })).max(12).optional(),
 });

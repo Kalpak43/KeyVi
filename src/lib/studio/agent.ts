@@ -9,21 +9,24 @@ import { annotationImages, cropRegion, describeAnnotations, outlineImage, spanLe
 import { buildContactSheet, sheetLegend } from './sheet';
 import { getVersion, latestVersion } from '../projects';
 import { getProvider, type LlmProvider } from './llm';
-import { iconNames, recipe, recipeWithExample } from '../kit';
+import { effectsCatalogue, generatorGuide } from '../generator-guide';
 import { getObjectOrNull, keyOfPublicUrl, putObject } from '../storage';
-import type { LlmMessage, LlmPart, LlmToolResultPart } from './llm/types';
+import type { LlmMessage, LlmPart, LlmToolResultPart, LlmUsage } from './llm/types';
 import { claimForRun, createAssistantMessage, getMessage, listMessages, optionsOf, requeue, setPickedVersions, steerToQueue, takeSteer, updateMessage } from './messages';
 import { audioLine, parseStoryboard, storyboardText, SUBMIT_STORYBOARD } from './storyboard';
 import type { BeatMark, RequestOptions, Storyboard } from './types';
-import { executeTool, KIT_TOOLS, summarise, TOOLS, type ToolOutcome } from './tools';
+import { executeTool, GEN_TOOLS, summarise, TOOLS, type ToolOutcome } from './tools';
 import { GENERATOR_HELP } from '../generator';
 import { CRAFT_MARK, videoCraft } from '../video-craft';
 import { addUsage, emptyUsage } from './usage';
+import { defectLines, reviewOutput, type ReviewSubject } from './review';
 import { Workspace } from './workspace';
 
 const MAX_TURNS = 40;
 const FAILED_NOTE = 4;
 const FAILED_STOP = 6;
+/** Reviews of the output per phase (draft, build): a review with problems sends one fix request, except the last. */
+const REVIEW_ROUNDS = 2;
 const MAX_HISTORY_MESSAGES = 16;
 const MAX_HISTORY_CHARS = 2500;
 const FLUSH_MS = 700;
@@ -93,7 +96,6 @@ STORY, SCRIPT, PICTURE: videos are narrated (unless the user asks for no voice).
 In the deck: data-say="<line>" on each narrated keyframe; data-take on the first keyframe of each scene; NO data-duration on narrated keyframes (the voice sets the timing: a keyframe's transition starts as its line starts and it stays until its line ends; a duration there is only a minimum). Silent beats get a data-duration. data-sfx="<name>" on what arrives or changes (pop, whoosh, click, tick, ding, success, error, rise, drop, type, count, snap, slide, swoosh-soft; at most one per beat, not every beat). One data-music="<mood>" on the deck root. data-voice only if the user asks for a voice (list_voices). The render result has one audio line; you never need to listen.
 Motion while the narrator speaks comes from transitions (they play during the line), sub-decks, media and drawing lines; plan it: the narration keeps going, so give every line something to look at.
 
-BUILD NEW VIDEOS WITH THE KIT. Every generator can \`from s2v_kit import *\`: the kit (its RECIPE is below) draws, lays out, times and animates everything (text sizes and the safe area are checked, transitions and the order things arrive in are chosen for you, lines grow, effects play once, beats wait for writing, sound effects and music are added). For every NEW video write gen.py with the kit, following the RECIPE (brief, story chain, narration, visual plan, motion design): you describe what is on screen and what is said, the kit does the rest. Set the look the user asks for through Video(): format (the canvas you are given: 1080x1920 is "short", 1920x1080 "long", 1080x1080 "square", anything else (width, height)), theme (a palette as a dict of colour roles), fonts, texture, radius, music, sfx, new_screen; with no look requested keep the defaults (the house style). Anything the blocks can't draw goes in raw() (your own HTML or SVG) or css=, still inside the kit. The fonts the kit uses are added to the render for you. Read the RECIPE's layout rules BEFORE writing so the first build is clean; the kit's source is not in the workspace and you never need it. The build prints LAYOUT warnings (estimated; the deck is still rendered) and a PICTURE CHECK (words on screen, text that repeats the narration, beats where nothing physical happens, camera moves): fix what they flag, all in one round of edits, after looking at the contact sheet. gen.py is always the whole video program: never replace it with a test script. Keep every on-screen text readable on a phone: use the kit's sizes, never tiny labels, monospace only for real code or commands. Write a hand-made generator (the guidance below) only to change a deck that was not built with the kit, or for something the kit truly cannot express.
 
 HOW TO WRITE IT: A PYTHON GENERATOR, AS SHORT AS POSSIBLE. Do not hand-write keyframes: a hand-written deck repeats the whole scene on every beat, and every character you write is paid for when you write it and again every time it is read back. Write a Python program that writes the deck, and make that program as SHORT as you can without lowering the video's quality. Nobody reads it but you: readability does not matter, length does.
 - Write nothing twice. Anything that appears in two keyframes is a helper or data. One element helper for every absolutely placed element (id, class, position, size, text). One function per SCENE that returns a keyframe's elements for a STATE (which nodes exist, which is active, which are done, which edges are drawn, the numbers shown). The story is DATA plus LOOPS: lists or dicts of states and narration lines, one loop that calls add(name, say, parts) per beat.
@@ -176,63 +178,57 @@ function houseStyle(): string {
     const text = houseDoc(file);
     return text ? `${title}\n\n${text}` : '';
   }).filter(Boolean);
-  try {
-    // the kit's recipe; its "render" call is Studio's generate {code, fonts}
-    parts.unshift(`THE KIT AND ITS RECIPE (in Studio, "render with generator gen.py" means generate {code, note, fonts}; then generate {edits})\n\n${recipe()}`);
-  } catch {
-    /* no kit folder: the hand-made generator guidance still applies */
-  }
   return [...parts, DEFAULT_PALETTE].join('\n\n---\n\n') + '\n\n---\n\n';
 }
 
 let guideCache: { at: number; text: string } | null = null;
-// --------------------------------------------------------------- kit mode
-// A kit video (every new video, and changes to one whose gen.py imports s2v_kit) is ONE program, gen.py. The agent gets
-// a short prompt (role, workflow, the essence of motion graphics, the kit recipe) and four tools; the s2v deck guide,
-// the slide tools and the file tools belong to hand-made decks only.
-const KIT_PREAMBLE = `You are the video author inside KeyVi Studio. You make narrated motion-graphics videos by writing ONE Python program, gen.py, with the s2v_kit library. The platform runs it, renders the video (voice, sound effects, music included) and stores every render as a new version.
+// --------------------------------------------------------- generator mode
+// A generator video (every new video, and changes to one with a gen.py) is ONE free Python program, gen.py, that writes
+// the deck. The agent gets a short prompt (role, workflow, the essence of motion graphics, how to write gen.py, the
+// effects catalogue, the s2v guide as the reference of every deck feature) and four tools; the slide tools and the file
+// tools belong to hand-made decks only. No building-block library is imposed: the model designs its own helpers.
+const GEN_PREAMBLE = `You are the video author inside KeyVi Studio. You make motion-graphics videos by writing ONE Python program, gen.py, that writes the deck (HTML and CSS) the s2v renderer turns into the video. The platform runs it, renders the video (voice, sound effects and music included) and stores every render as a new version. You are free in how you write gen.py: plain Python, your own helpers, any technique s2v supports (the guides below list them all).
 
 Tools: generate (write or edit gen.py, build and render in one call), contact_sheet and get_frames (look closer at a render), list_voices (only when the user asks for a voice). There are no other files to look at: the request lists the user's uploads (assets/...) and, for a change request, includes the current gen.py and the current video's contact sheet.
 
 NEW VIDEO
-1. Think first, briefly, in your message: the one visual idea that carries the film, the story chain, one narration line per beat, and for every line the verb the picture acts out (THE ESSENCE OF MOTION GRAPHICS below). Follow the RECIPE's layout rules while you write, so the first build is clean.
-2. generate {code: the whole gen.py, note}. One call builds and renders.
-3. Read what comes back: an error stops the build (fix every cause in ONE generate with edits); LAYOUT and PICTURE CHECK lines and the contact sheet show what to improve. If they flag real problems, fix them all in ONE generate {edits}. Two renders is normal; more only if something is still clearly broken.
+1. Think first, briefly, in your message: the one visual idea that carries the film, the story chain, one narration line per beat (when narration is on), for every beat the verb the picture acts out (THE ESSENCE OF MOTION GRAPHICS below), and which s2v tool makes each motion (WRITING GEN.PY below).
+2. generate {code: the whole gen.py, note, fonts}. One call builds and renders.
+3. Read what comes back (lint errors stop the render: fix every cause in ONE generate with edits) and look at the contact sheet. Check the length against the request. Fix what is clearly wrong, all in ONE generate {edits}. Two or three renders is normal.
 4. Finish with a few plain sentences for the user about what the video shows. No code.
 
 CHANGE REQUEST
-Look at the contact sheet and any annotations (an outlined region shows WHAT the user points at, on that beat), find the beats and elements in gen.py, change only what was asked with generate {edits} (copy old_string exactly from the gen.py in the request), look at the result, finish. Keep everything else as it is.
+Look at the contact sheet and any annotations (an outlined region shows WHAT the user points at, at that moment), find the part of gen.py that draws it, change only what was asked with generate {edits} (copy old_string exactly from the gen.py in the request), look at the result, finish. Keep everything else as it is.
 
 RULES
-- gen.py is always the whole video program. Never replace it with a test script; the kit's source is not available and everything you need is in the RECIPE.
-- The canvas in the request sets Video(format=...): 1080x1920 is "short", 1920x1080 "long", 1080x1080 "square", anything else (width, height).
-- Draw things with icon(...) pictograms (see the RECIPE), not boxes with labels. No logo or brand mark unless the user uploads one.
-- Uploads are used by path: image("id", "assets/<name>", ...).
-- The look the user asks for goes into Video(...); with no look requested keep the kit's defaults.
+- gen.py is always the whole video program (it may be rewritten freely when the user asks for something new; otherwise change it with edits).
+- The canvas in the request is the deck's data-width / data-height; 30 fps unless asked otherwise.
+- With no look requested, choose one that suits the topic: a plain background, one or two accent colours, one sans-serif family. No logo or brand mark unless the user uploads one.
+- Draw things as what they are (inline SVG shapes and icons, CSS), not boxes with labels.
 - Every render costs time and money: no render without a reason, no repeated calls.
 
 ---
 
 `;
 
-function kitSystemPrompt(): string {
-  let r = '';
-  try {
-    r = `THE KIT AND ITS RECIPE (here, "render with generator gen.py" means generate {code, note}; then generate {edits, note})\n\n${recipeWithExample()}`;
-  } catch {
-    /* no kit folder */
+async function genSystemPrompt(): Promise<string> {
+  if (!guideCache || Date.now() - guideCache.at > 10 * 60_000) {
+    guideCache = { at: Date.now(), text: await s2v.guide() };
   }
-  return `${KIT_PREAMBLE}${videoCraft()}\n\n---\n\n${r}`;
+  const fx = await effectsCatalogue();
+  return [GEN_PREAMBLE + videoCraft(), `WRITING GEN.PY\n\n${generatorGuide()}`, fx, `THE s2v GUIDE (the reference of every deck feature)\n\n${guideCache.text}`]
+    .filter(Boolean)
+    .join('\n\n---\n\n');
 }
 
 // ----------------------------------------------------------------- planner
 // The planner reads the request and writes a storyboard (one structured tool call) that the user approves before the
 // builder starts. It writes no code and renders nothing.
 function plannerPrompt(): string {
-  return `You are the planner (the director) of KeyVi Studio. Before anything is built, you turn the user's request into a STORYBOARD that the user reviews and approves. A separate builder then makes the video from your storyboard exactly, with a Python kit, so plan only what it can show. You write no code.
+  return `You are the planner (the director) of KeyVi Studio. Before anything is built, you turn the user's request into a STORYBOARD that the user reviews and approves. A separate builder then makes the video from your storyboard exactly, by writing a program that produces HTML and CSS for the s2v renderer, so plan only what that can show. You write no code.
 
 How to plan:
-1. Interpret the request: the topic, the audience, the one thing the viewer must remember, the length, the format (the canvas in the request: 1080x1920 is a Short, 1920x1080 a long video, 1080x1080 square) and the look. Decide what the user left open: a Short or long video of 60-90 s unless they said otherwise; the kit's default look (a dark background with two accent colours) unless they asked for one. No logo or brand mark unless they uploaded one.
+1. Interpret the request: the topic, the audience, the one thing the viewer must remember, the length, the format (the canvas in the request: 1080x1920 is a Short, 1920x1080 a long video, 1080x1080 square) and the look. Decide what the user left open: a Short or long video of 60-90 s unless they said otherwise; a look that suits the topic (a plain background, one or two accent colours, one sans-serif) unless they asked for one. No logo or brand mark unless they uploaded one.
 2. Find the ONE visual idea that carries the whole film: one world, one metaphor or one evolving diagram that changes shape as the story goes (see THE ESSENCE OF MOTION GRAPHICS below). Write it in one or two sentences.
 3. Story: a hook that shows a concrete problem in the first two seconds, the answer built step by step (each step needs the one before), the payoff, a short ending (a Short ends on a question for the comments or a one-line takeaway).
 4. Scenes and beats. A beat is ONE picture change. For every beat write:
@@ -242,7 +238,7 @@ How to plan:
    - words (rarely): on-screen words, 0-3, only a name the viewer must learn or a number that is the point; never the narration;
    - sfx (sparingly, sound on): pop, whoosh, click, ding, success, error, rise, drop, snap or swoosh-soft where something lands.
    Narration runs at about 150 words a minute: 60-90 s is about 150-230 spoken words over 18-30 beats.
-5. What the builder can draw (plan with these): line pictograms (${iconNames().join(', ')}), boxes and circles, lines and arrows that draw themselves on, routes with packets or dashes travelling along them, bars on one scale, big numbers, one or two lines of real code, the user's uploaded images, things that come OUT of other things (copies, results, children), and a camera that pushes in on a detail and pulls back. No photos it does not have, no 3D, no characters acting.
+5. What the builder can make (plan with these): anything HTML, CSS and SVG can draw (text in any Google Font, shapes, icons and simple illustrations drawn as SVG, gradients, glass, shadows, charts, code), the user's uploaded images, and motion of every kind: things that persist and morph from one state to the next, continuous CSS animation on a timeline (blur-ins, overshoot, slow drifts, paths, staggered arrivals, camera pushes and pulls), lines that draw themselves on, spins, small loops running inside a box, and scene transitions (cut, fade, slide, zoom). No photos it does not have, no 3D, no characters acting.
 
 Then call submit_storyboard ONCE with the whole storyboard, and add one or two sentences for the user (no list, the card shows the storyboard). The audio settings in the request are the user's choice: follow them exactly. When the user answers with changes, revise your latest storyboard and submit the whole storyboard again.
 
@@ -308,11 +304,9 @@ function applyOptions(sb: Storyboard, o: RequestOptions): Storyboard {
   };
 }
 
-/** Kit mode: a new video, or a base version whose gen.py imports the kit. */
-async function isKitVideo(ws: Workspace): Promise<boolean> {
-  if (!ws.baseVersion) return true;
-  if (!ws.has('gen.py')) return false;
-  return /\bs2v_kit\b/.test(await ws.readText('gen.py'));
+/** Generator mode: a new video, or a base version made by a generator (gen.py). Hand-made decks keep the slide tools. */
+function isGenVideo(ws: Workspace): boolean {
+  return !ws.baseVersion || ws.has('gen.py');
 }
 
 async function systemPrompt(): Promise<string> {
@@ -401,23 +395,23 @@ async function currentTurn(opts: {
   text: string;
   ws: Workspace;
   annotations: StoredAnnotation[] | null;
-  kit?: boolean;
+  gen?: boolean;
 }): Promise<LlmMessage> {
   const parts: LlmPart[] = [];
-  // a kit video only needs the user's uploads listed; the generated deck, fonts and audio are the platform's business
-  const files = opts.kit ? opts.ws.list().filter((f) => f.path.startsWith('assets/')) : opts.ws.list();
+  // a generator video only needs the user's uploads listed; the generated deck, fonts and audio are the platform's business
+  const files = opts.gen ? opts.ws.list().filter((f) => f.path.startsWith('assets/')) : opts.ws.list();
   parts.push({
     type: 'text',
     text: [
       `User request:\n${opts.text}`,
       '',
       opts.ws.baseVersion ? `This request is about version v${opts.ws.baseVersion}. The workspace holds that version's files (plus the user's uploads).` : 'This is a new video: the workspace holds only the user\'s uploads (if any).',
-      ...(opts.kit
+      ...(opts.gen
         ? [`User uploads (${files.length}):`, files.length ? files.map((f) => `- ${f.path} (${f.size} bytes)`).join('\n') : '(none)']
         : [`Entry file: ${opts.ws.entry}`, `Workspace files (${files.length}):`, files.length ? files.map((f) => `- ${f.path} (${f.size} bytes)`).join('\n') : '(empty)']),
     ].join('\n'),
   });
-  if (opts.kit && opts.ws.has('gen.py')) {
+  if (opts.gen && opts.ws.has('gen.py')) {
     parts.push({ type: 'text', text: `The current gen.py (edit it with generate {edits}):\n\n${await opts.ws.readText('gen.py')}` });
   }
   if (opts.ws.baseVersion) {
@@ -503,7 +497,6 @@ export async function runMode(projectId: string, options: RequestOptions, kind?:
 
 /** Start a run in the background. Returns the (running) assistant message row. */
 export async function startRun(input: StartRunInput): Promise<MessageRow> {
-  const provider = getProvider();
   if (!input.options || !input.mode || !input.storyboard) {
     const row = await getMessage(input.projectId, input.userMessageId);
     input = { ...input, options: input.options ?? optionsOf(row) };
@@ -516,6 +509,8 @@ export async function startRun(input: StartRunInput): Promise<MessageRow> {
       if (first) input.text = first.text;
     }
   }
+  // the request's tier picks the model (Steer: the configured one)
+  const provider = getProvider(input.options?.tier);
   if (!provider) throw new NoProviderError('No LLM provider is configured (set GEMINI_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY).');
   if (runs().has(input.projectId)) throw new RunConflictError('A job is already running for this project.');
   // register before the first await so a concurrent request / state poll cannot slip in
@@ -589,8 +584,8 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
     const plan = input.mode === 'plan';
     // a planner run has two phases: 'plan' (submit the storyboard), then 'draft' (build it silently for its frames)
     let phase: 'plan' | 'draft' | 'build' = plan ? 'plan' : 'build';
-    const kit = plan || (await isKitVideo(ws));
-    let tools = plan ? [SUBMIT_STORYBOARD] : kit ? KIT_TOOLS : TOOLS;
+    const gen = plan || isGenVideo(ws);
+    let tools = plan ? [SUBMIT_STORYBOARD] : gen ? GEN_TOOLS : TOOLS;
     let offered = new Set(tools.map((t) => t.name));
     let request = input.text;
     const draftKey = !plan ? input.storyboard?.draftKey : undefined;
@@ -604,12 +599,12 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
     }
     if (!plan && input.storyboard) {
       request += ws.has('gen.py') && draftKey
-        ? `\n\nThe user approved this storyboard by the frames of a silent draft, and the gen.py in this request is that draft. Now make the video: call generate {note} with NO code and NO edits to build and render it as it is (the voice, music and sound effects are made now). First check its Video(...) and beats against the audio settings below: if they do not match (say music=None while music is ON), fix that in the same generate call with edits. Then fix only clear problems; keep the pictures the user approved.\n\nAPPROVED STORYBOARD:\n\n${storyboardText(input.storyboard)}`
-        : `\n\nAPPROVED STORYBOARD (the user approved this plan: build exactly this, one v.beat per numbered beat, its "Say" as the beat's line; keep its picture, motion, words and sfx):\n\n${storyboardText(input.storyboard)}`;
+        ? `\n\nThe user approved this storyboard by the frames of a silent draft, and the gen.py in this request is that draft. Now make the video: call generate {note} with NO code and NO edits to build and render it as it is (the voice, music and sound effects are made now). First check its sound against the audio settings below (data-say lines, data-music on the deck, data-sfx): if they do not match, fix that in the same generate call with edits. Then fix only clear problems; keep the pictures the user approved.\n\nAPPROVED STORYBOARD:\n\n${storyboardText(input.storyboard)}`
+        : `\n\nAPPROVED STORYBOARD (the user approved this plan: build exactly this, every numbered beat in order, its "Say" as the beat's line (data-say); keep its picture, motion, words and sfx):\n\n${storyboardText(input.storyboard)}`;
     }
-    if (!plan && kit) request += `\n\n${audioLine(options)}`;
+    if (!plan && gen) request += `\n\n${audioLine(options)}`;
     const marks = await beatMarkParts(rows, rows.find((r) => r.id === input.userMessageId)?.options?.beats);
-    const turn = plan ? await planTurn(input.projectId, input.text, ws, options, marks) : await currentTurn({ projectId: input.projectId, text: request, ws, annotations: input.annotations, kit });
+    const turn = plan ? await planTurn(input.projectId, input.text, ws, options, marks) : await currentTurn({ projectId: input.projectId, text: request, ws, annotations: input.annotations, gen });
     if (!plan) turn.content.push(...marks);
     if (extra.length) {
       turn.content.push(...(await pickupParts(input.projectId, extra)));
@@ -620,7 +615,7 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
     const lastH = conversation[conversation.length - 1];
     if (lastH && lastH.role === 'user') lastH.content.push(...turn.content);
     else conversation.push(turn);
-    let system = plan ? plannerPrompt() : kit ? kitSystemPrompt() : await systemPrompt();
+    let system = plan ? plannerPrompt() : gen ? await genSystemPrompt() : await systemPrompt();
     let planned = false;
     let sb = null as Storyboard | null; // (as: assigned in callbacks, so no narrowing to null)
     let drafted = false;
@@ -629,6 +624,83 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
       if (!sb) return;
       sb = { ...sb, draftNote: note };
       await updateMessage(messageId, { storyboard: sb });
+    };
+
+    const countUsage = (u: LlmUsage, what: string) => {
+      log.usage ??= { ...emptyUsage(provider.id, provider.model), tier: (input.options ?? optionsOf(null)).tier };
+      addUsage(log.usage, u);
+      const t = log.usage;
+      console.log(
+        `[studio] msg ${messageId} ${what} ${t.calls} (${provider.id}/${provider.model}): in ${u.input} (cached ${u.cached}) out ${u.output} thoughts ${u.thoughts}` +
+          ` | run: in ${t.input} out ${t.output + t.thoughts}${t.costUsd !== null ? ` $${t.costUsd.toFixed(4)}` : ''}`,
+      );
+    };
+    // the output check: every new draft or version waits here for its review; the run cannot finish before it
+    let pendingReview: ReviewSubject | null = null;
+    let reviews = 0; // in this phase
+    let awaitingFix = false; // the builder was sent problems and has not produced a new output yet
+    let openDefects: string[] = []; // hard problems the last review still found, reported in the final message
+    const reviewGate = async (): Promise<boolean> => {
+      const subject = pendingReview!;
+      pendingReview = null;
+      reviews++;
+      const label = subject.kind === 'version' ? `v${subject.number}` : 'the draft';
+      const ev: Extract<StoredEvent, { t: 'tool' }> = { t: 'tool', id: `review_${messageId}_${phase}_${reviews}`, name: 'review', summary: `review ${label} (round ${reviews} of ${REVIEW_ROUNDS})`, status: 'running' };
+      log.push(ev);
+      await log.flush();
+      let res;
+      try {
+        res = await reviewOutput({
+          provider,
+          signal,
+          projectId: input.projectId,
+          request: input.text,
+          storyboard: sb ? storyboardText(sb) : input.storyboard ? storyboardText(input.storyboard) : undefined,
+          subject,
+          round: reviews,
+          rounds: REVIEW_ROUNDS,
+        });
+      } catch (e) {
+        if (signal.aborted) throw e;
+        ev.status = 'error';
+        ev.detail = `review failed: ${trunc(e instanceof Error ? e.message : String(e), 200)}`;
+        await log.flush();
+        return false;
+      }
+      for (const u of res.usage) countUsage(u, 'review call');
+      const measured = subject.layout.includes('no problems found') ? [] : subject.layout.split('\n').slice(1).map((l) => l.replace(/^- /, '- [hard, measured] '));
+      const hard = res.defects.filter((d) => d.severity === 'hard');
+      const needsFix = measured.length > 0 || res.verdict === 'fix';
+      ev.status = 'ok';
+      ev.detail = res.skipped
+        ? `skipped: ${res.skipped}${measured.length ? `; ${measured.length} measured problem(s)` : ''}`
+        : needsFix
+          ? `${hard.length} hard, ${res.defects.length - hard.length} soft${measured.length ? `, ${measured.length} measured` : ''}`
+          : 'pass';
+      await log.flush();
+      console.log(`[studio] msg ${messageId} review of ${label} (round ${reviews}): ${ev.detail}`);
+      const lines = [...measured, ...defectLines(res.defects)];
+      if (!needsFix) {
+        openDefects = [];
+        return false;
+      }
+      // reported at the end unless a later review clears them (also when the fix never lands)
+      openDefects = lines.filter((l) => l.startsWith('- [hard'));
+      if (reviews >= REVIEW_ROUNDS) return false;
+      const how = gen ? 'ONE generate call with edits to gen.py' : 'one round of edits (slides, edit_file), then render';
+      addUser(conversation, [
+        {
+          type: 'text',
+          text: [
+            `QA REVIEW of ${label} (round ${reviews} of ${REVIEW_ROUNDS}). A separate reviewer looked at every ${subject.kind === 'version' ? 'keyframe' : 'beat frame'} at full size, and the layout was measured. Problems found:`,
+            ...lines,
+            '',
+            `Fix every hard problem, and the soft ones where it is cheap, in ${how}. Change only what is listed and keep everything else as it is${phase === 'draft' ? ' (the user approves the storyboard by these frames)' : ''}. The result is reviewed again. Fixing is the next step: do not answer with text only.`,
+          ].join('\n'),
+        },
+      ]);
+      awaitingFix = true;
+      return true;
     };
 
     let nudges = 0;
@@ -652,16 +724,7 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
       if (signal.aborted) throw new DOMException('aborted', 'AbortError');
       if (i > 0) await pickup();
       const r = await provider.runTurn({ system, messages: conversation, tools, signal, onText: (d) => log.appendText(d) });
-      if (r.usage) {
-        log.usage ??= emptyUsage(provider.id, provider.model);
-        addUsage(log.usage, r.usage);
-        const u = r.usage;
-        const t = log.usage;
-        console.log(
-          `[studio] msg ${messageId} call ${t.calls} (${provider.id}/${provider.model}): in ${u.input} (cached ${u.cached}) out ${u.output} thoughts ${u.thoughts}` +
-            ` | run: in ${t.input} out ${t.output + t.thoughts}${t.costUsd !== null ? ` $${t.costUsd.toFixed(4)}` : ''}`,
-        );
-      }
+      if (r.usage) countUsage(r.usage, 'call');
       conversation.push({ role: 'assistant', content: r.content });
       const turnText = r.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('').trim();
       if (turnText && phase !== 'draft') finalText = turnText;
@@ -706,6 +769,8 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
           conversation.push({ role: 'user', content: [{ type: 'text', text: `You took these user updates after your last render, so the result does not include them yet. Make sure they are done, then render and check before finishing:\n${names}` }] });
           continue;
         }
+        // the newest version has not been reviewed yet: review it, and go on when it has problems
+        if (pendingReview && !signal.aborted && (await reviewGate())) continue;
         break;
       }
       if (r.stop === 'max_tokens') {
@@ -741,10 +806,12 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
               signal,
               annotations: input.annotations,
               options,
+              request: input.text,
               draft:
                 phase === 'draft' && sb
                   ? {
                       beats: sb.scenes.reduce((n, sc) => n + sc.beats.length, 0),
+                      labels: sb.scenes.flatMap((sc) => sc.beats.map((b) => trunc(b.picture.replace(/\s+/g, ' '), 90))),
                       prefix,
                       onFrames: async (frames, note) => {
                         const key = `${prefix}/gen.py`;
@@ -762,6 +829,10 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
         // errors keep their end too (a traceback's message is its last line), so a failed run can be diagnosed later
         if (out.detail) ev.detail = !out.isError ? out.detail.slice(0, 300) : out.detail.length <= 2000 ? out.detail : `${out.detail.slice(0, 400)}\n…\n${out.detail.slice(-1500)}`;
         if (out.imageUrl) ev.imageUrl = out.imageUrl;
+        if (out.review) {
+          pendingReview = out.review;
+          awaitingFix = false;
+        }
         if (out.version) {
           if (out.version.status === 'rendered') unrendered = [];
           log.versions.push(out.version.number);
@@ -779,14 +850,14 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
       dropSeenImages(conversation);
       conversation.push({ role: 'user', content: results });
       if (planned && phase === 'plan' && sb) {
-        // the storyboard is in: draw it. A fresh, short conversation with the kit prompt and the draft generate only.
+        // the storyboard is in: draw it. A fresh, short conversation with the generator prompt and the draft generate only.
         if (!finalText) finalText = 'Here is the storyboard with a frame of every beat. Approve it to build the video, or tell me what to change.';
         phase = 'draft';
         const prev = rows.filter((r) => r.kind === 'storyboard' && r.storyboard?.draftKey).at(-1);
         const prevCode = prev?.storyboard?.draftKey ? await getObjectOrNull(prev.storyboard.draftKey) : null;
         if (prevCode) ws.write('gen.py', prevCode.toString('utf8'));
-        system = kitSystemPrompt();
-        tools = KIT_TOOLS.filter((t) => t.name === 'generate').map((t) => ({ ...t, description: DRAFT_HELP }));
+        system = await genSystemPrompt();
+        tools = GEN_TOOLS.filter((t) => t.name === 'generate').map((t) => ({ ...t, description: DRAFT_HELP }));
         offered = new Set(tools.map((t) => t.name));
         conversation.length = 0;
         const dt = await draftTurn(input.text, sb, options, ws, prevCode !== null);
@@ -794,20 +865,29 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
         conversation.push(dt);
         nudges = 0;
         failedBuilds = 0;
+        reviews = 0;
+        pendingReview = null;
         continue;
       }
-      if (drafted) break;
+      if (drafted && phase === 'draft') {
+        // a new draft: review it; with problems the drafter fixes them (its frames replace these), else it is done
+        if (pendingReview && !signal.aborted && (await reviewGate())) continue;
+        if (!awaitingFix) break;
+      }
       if (failedBuilds >= FAILED_STOP && phase === 'draft') {
         await noteDraft('The draft could not be built, so there are no frames. You can still approve the storyboard or ask for changes.');
         break;
       }
       if (failedBuilds >= FAILED_STOP) throw new AgentFailure(`Stopped after ${failedBuilds} failed builds in a row (the last error is in the steps above).`);
       if (failedBuilds === FAILED_NOTE) {
-        addUser(conversation, [{ type: 'text', text: `${FAILED_NOTE} builds in a row have failed. Stop making one-line fixes: re-read the error and the RECIPE's layout rules, then fix every cause in ONE generate call with all the edits. After ${FAILED_STOP} failures in a row the run stops.` }]);
+        addUser(conversation, [{ type: 'text', text: `${FAILED_NOTE} builds in a row have failed. Stop making one-line fixes: re-read the error, then fix every cause in ONE generate call with all the edits. After ${FAILED_STOP} failures in a row the run stops.` }]);
       }
       if (i === MAX_TURNS - 1) throw new AgentFailure(`Stopped after ${MAX_TURNS} model turns.`);
     }
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+    if (openDefects.length) {
+      finalText += `\n\n**Still open after the output review** (ask for a fix, or point at them in the editor):\n${openDefects.map((l) => l.replace(/^- \[hard(, measured)?\] /, '- ')).join('\n')}`;
+    }
     await log.flush({ text: finalText, status: 'done', error: null });
     await setPickedVersions(messageId, log.versions);
     return 'done';
@@ -824,7 +904,7 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
 class AgentFailure extends Error {}
 
 const DRAFT_HELP =
-  'DRAFT of the storyboard: write gen.py (first call: `code` = the whole program; later: `edits`). The platform builds it with s2v_kit, renders a quick preview with the sound left out (the preview only; gen.py keeps its narration, music and effects for the real video; no version is stored) and shows the user the middle frame of every beat on the storyboard. Returns the kit summary, PICTURE CHECK, LAYOUT and a contact sheet of the preview. A build error returns the traceback: fix every cause with edits.';
+  'DRAFT of the storyboard: write gen.py (first call: `code` = the whole program; later: `edits`), the FINAL video program with its sound. The platform builds it, renders a quick preview with the sound left out (the preview only; no version is stored) and shows the user one frame per storyboard beat, taken at the times in beats.json (or the middle of each slide when there is none). Returns the build result and a contact sheet of the preview. A build or lint error comes back as an error: fix every cause with edits.';
 
 /** The draft phase's only turn: the request, the storyboard to draw, the audio settings, the uploads, the previous draft. */
 async function draftTurn(text: string, sb: Storyboard, o: RequestOptions, ws: Workspace, revising: boolean): Promise<LlmMessage> {
@@ -833,7 +913,7 @@ async function draftTurn(text: string, sb: Storyboard, o: RequestOptions, ws: Wo
   const parts = [
     `User request:\n${text}`,
     '',
-    `STORYBOARD (not approved yet). Build it now as a DRAFT so the user can approve it by its frames: write gen.py with the kit, exactly ONE v.beat per numbered beat, in order (${beats} beats), each beat's "Say" as its line. The user sees the middle frame of every beat, and the same gen.py becomes the video once approved, so make every picture final quality: big, filling the frame, following the storyboard's picture and motion. Write gen.py as the FINAL video, audio included: the music, effects and lines the audio settings below ask for (the platform only leaves the sound out of this preview). Follow the RECIPE's layout rules so the build is clean the first time.`,
+    `STORYBOARD (not approved yet). Build it now as a DRAFT so the user can approve it by its frames: write gen.py, the FINAL video program, that makes all ${beats} numbered beats in order, each beat's "Say" as its line (data-say). Also write beats.json: one time in seconds per numbered beat, the moment that shows it best; the user sees the frame at each of those times, and the same gen.py becomes the video once approved, so make every picture final quality: big, filling the frame, following the storyboard's picture and motion. Include the sound the audio settings below ask for (the platform only leaves it out of this preview).`,
     '',
     storyboardText(sb),
     '',

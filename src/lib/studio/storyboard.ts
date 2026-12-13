@@ -42,7 +42,7 @@ export const SUBMIT_STORYBOARD: LlmTool = {
     properties: {
       title: { type: 'string', description: 'A short title for the video.' },
       idea: { type: 'string', description: 'The ONE visual idea that carries the film (a world, a metaphor, one evolving diagram), in one or two sentences.' },
-      look: { type: 'string', description: 'The look in words: background, colours, type, feel. The kit default (dark, two accent colours) unless the user asked for something.' },
+      look: { type: 'string', description: 'The look in words: background, colours, type, feel. The look the user asked for, if any; otherwise one that suits the topic.' },
       format: { type: 'string', description: 'e.g. "Short 1080x1920", "Long 1920x1080", "Square 1080x1080".' },
       seconds: { type: 'number', description: 'Estimated length in seconds (with narration: spoken words / 150 * 60).' },
       narration: { type: 'boolean' },
@@ -110,10 +110,10 @@ export function storyboardText(sb: Storyboard): string {
 /** One line for the model about the request's audio toggles. */
 export function audioLine(o: RequestOptions): string {
   const voice = o.narration
-    ? 'Narration ON: every beat has a spoken line (say=...).'
-    : 'Narration OFF: no voice at all; every beat is silent: v.beat(None, ..., hold=seconds).';
+    ? 'Narration ON: every narrated keyframe has its spoken line in data-say (data-take on the first keyframe of each scene; no data-duration on narrated keyframes).'
+    : 'Narration OFF: no voice at all: no data-say anywhere; every slide has its own data-duration.';
   const sound = o.sound
-    ? 'Music and sound effects ON: Video(music="curious" or "calm", sfx=True) and sfx= on the beats where something lands (never music=None or sfx=False).'
-    : 'Music and sound effects OFF: Video(music=None, sfx=False) and no sfx= on beats.';
+    ? 'Music and sound effects ON: one data-music="<mood>" on <main data-deck> and data-sfx="<name> [delay]" where something lands.'
+    : 'Music and sound effects OFF: no data-music and no data-sfx anywhere.';
   return `${voice} ${sound}`;
 }

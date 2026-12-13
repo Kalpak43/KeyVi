@@ -51,7 +51,7 @@ Studio is the web editor. The full spec is [docs/STUDIO.md](docs/STUDIO.md); thi
 | `openai` | `openai.ts` (`openai`, Responses API) | `gpt-6-astra` | never run |
 | `fake` | `fake.ts` | `fake-scripted` | dev only: `LLM_PROVIDER=fake`, never auto-selected; drives the real tools without a key |
 
-`LLM_PROVIDER` picks one; unset, the first provider with a key wins (gemini, anthropic, openai). `LLM_MODEL` overrides the default model. With no key the editor still works for viewing and for requests handed to a Claude chat.
+`LLM_PROVIDER` picks one; unset, the first provider with a key wins (gemini, anthropic, openai). `LLM_MODEL` overrides the default model. A request's tier (the composer slider: Steer, Cruise, Autopilot) can move it to a stronger model; see "Tiers" in `docs/STUDIO.md`. With no key the editor still works for viewing and for requests handed to a Claude chat.
 
 **Queue.** Requests sent while a run is going wait as `queued` (one run and one version each, in order). *Send now* adds one to the running job instead: the job takes it before its next model call and renders again. Stop or a failed run pauses the queue (*Resume*). A run still `running` after a server restart is marked `failed` ("interrupted by a server restart") the next time the state is read.
 
@@ -172,7 +172,7 @@ uploads    id, project_id, path ('assets/<name>', unique per project), size, con
 messages   id, project_id, role 'user' | 'assistant', text, annotations (json, user), base_version?, target 'studio' | 'mcp'?,
            status 'pending' | 'queued' | 'steer' | 'running' | 'done' | 'failed' | 'cancelled',
            picked_by? (the assistant message whose run took a 'Send now' message), events (json, assistant), version_numbers (json),
-           kind? 'storyboard' | 'approve', options (json, user: narration / sound / plan, approves, beats = marks on storyboard frames), storyboard (json), error?, created_at, updated_at
+           kind? 'storyboard' | 'approve', options (json, user: narration / sound / plan / tier, approves, beats = marks on storyboard frames), storyboard (json), error?, created_at, updated_at
 ```
 
 Differences from the first sketch: `versions.status` also has a transient `rendering` (a row is reserved before the render, so two parallel renders get different numbers; a crash leaves it visible instead of lost), and `versions.options` records the render options. `uploads` and `messages` came with Studio (migrations `0001`, `0002`, both additive); `messages.usage` (migration `0003`) holds the tokens and cost of each Studio run (`LLM_PRICE_*` in `.env`); `messages.kind`, `options` and `storyboard` (migration `0005`) hold the composer toggles and the planner's storyboards. Sources are `.html .htm .css .js .mjs .json .txt .md .xml .csv .py`; everything else (fonts, images, SVG) is an asset.
@@ -186,7 +186,8 @@ See `.env.example`.
 - `S2V_BUCKET_URL`: the bucket as the s2v container sees it.
 - `S2V_URL`: the render service.
 - `LLM_PROVIDER` (`gemini`, `anthropic`, `openai`, or the dev-only `fake`), `LLM_MODEL` (overrides the provider's default), `GEMINI_API_KEY` (alias `GOOGLE_API_KEY`), `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: Studio's agent. All optional; with no key the editor hands requests to a Claude chat.
-- `LLM_PRICE_INPUT`, `LLM_PRICE_CACHED`, `LLM_PRICE_OUTPUT`: USD per million tokens for the cost shown per Studio run (cached defaults to input; output also prices thinking). Optional: without input and output prices only tokens are shown. Plain numbers, no comment on the same line.
+- `LLM_MODEL_CRUISE`, `LLM_MODEL_AUTOPILOT`: the models of the Cruise and Autopilot tiers (defaults for Gemini: `gemini-4-hydrogen`, `gemini-4-carbon`; other providers: the Steer model).
+- `LLM_PRICE_INPUT`, `LLM_PRICE_CACHED`, `LLM_PRICE_OUTPUT`: USD per million tokens of the Steer model, for the cost shown per Studio run (cached defaults to input; output also prices thinking). `LLM_PRICE_<MODEL>` (`"input,cached,output"`, e.g. `LLM_PRICE_GEMINI_4_CARBON`) prices another model; Gemini 3.8 Flash and the Gemini 4 models have built-in prices. Optional: without input and output prices only tokens are shown. Plain numbers, no comment on the same line.
 - `PUBLIC_APP_URL`: project links.
 - Compose only: `POSTGRES_*`, `MINIO_*`, `*_PORT`, `S2V_REPO`, `S2V_HEAP_MB`, `S2V_UID`/`S2V_GID`. The `web` container overrides the service URLs with its internal ones.
 

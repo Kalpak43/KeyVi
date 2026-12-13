@@ -8,16 +8,18 @@ import { toast } from '@/components/ui/toast';
 import { api, errMsg } from '@/hooks/api';
 import { cn } from '@/lib/utils';
 import { useWorkspace } from './context';
+import { useRequestOptions } from '@/components/RequestToggles';
 
 /** Approving a storyboard (the latest one, once, while nothing runs). */
 export function useApprove(m: MessageDTO, latest: boolean) {
   const { projectId, state, refresh } = useWorkspace();
   const [busy, setBusy] = useState(false);
+  const [options] = useRequestOptions();
   const canApprove = latest && !m.approved && state.agent.available && !state.running;
   async function approve() {
     setBusy(true);
     try {
-      await api.approve(projectId, m.id);
+      await api.approve(projectId, m.id, options.tier);
       await refresh();
     } catch (e) {
       toast.error(errMsg(e));

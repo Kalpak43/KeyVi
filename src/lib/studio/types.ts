@@ -34,13 +34,28 @@ export type AgentEvent =
     }
   | { t: 'version'; number: number; status: 'rendered' | 'failed' }
   | { t: 'pickup'; ids: number[] }; // requests sent with "Send now" and added to the running job
+/**
+ * How much model the request gets, named after driving: Steer (fast and cheap, you guide it closely), Cruise (a
+ * stronger model, fewer corrections), Autopilot (the strongest model, for when it should get it right alone).
+ * The server maps each tier to a model (`TIER_MODELS` in llm/index.ts); the UI never shows model names.
+ */
+export type Tier = 'steer' | 'cruise' | 'autopilot';
+export const TIERS: { id: Tier; name: string; hint: string }[] = [
+  { id: 'steer', name: 'Steer', hint: 'Fast and cheap. You guide it closely.' },
+  { id: 'cruise', name: 'Cruise', hint: 'A stronger model. Fewer corrections.' },
+  { id: 'autopilot', name: 'Autopilot', hint: 'The strongest model. About 5x the cost of Steer.' },
+];
+export const isTier = (v: unknown): v is Tier => v === 'steer' || v === 'cruise' || v === 'autopilot';
+export const tierName = (t: string | null | undefined) => TIERS.find((x) => x.id === t)?.name ?? null;
+
 /** Composer toggles sent with a request. */
 export interface RequestOptions {
   narration: boolean; // a narrated voice-over
   sound: boolean; // music and sound effects
   plan: boolean; // a new video starts with a storyboard to approve
+  tier: Tier; // how much model the run gets
 }
-export const DEFAULT_OPTIONS: RequestOptions = { narration: true, sound: true, plan: true };
+export const DEFAULT_OPTIONS: RequestOptions = { narration: true, sound: true, plan: true, tier: 'steer' };
 
 /** A storyboard frame (or a region of it) attached to a request: "change this, here". */
 export interface BeatMark {

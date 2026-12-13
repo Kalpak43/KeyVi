@@ -145,12 +145,14 @@ export type StoredEvent =
 export interface StoredUsage {
   provider: string;
   model: string;
+  /** the request's tier (runs before 2026-12-13 have none) */
+  tier?: string;
   calls: number;
   input: number;
   cached: number;
   output: number;
   thoughts: number;
-  /** USD from LLM_PRICE_* (per million tokens); null when no prices are set */
+  /** USD from the model's prices (usage.ts: LLM_PRICE_* for the Steer model, a table for the others); null when unknown */
   costUsd: number | null;
   turns: { input: number; cached: number; output: number; thoughts: number }[];
 }
@@ -160,6 +162,8 @@ export type StoredOptions = {
   narration?: boolean;
   sound?: boolean;
   plan?: boolean;
+  /** steer | cruise | autopilot (missing = steer) */
+  tier?: import('@/lib/studio/types').Tier;
   /** kind 'approve': the storyboard message it approves */
   approves?: number;
   /** storyboard frames (or regions of them) the request points at */

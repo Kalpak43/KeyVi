@@ -3,7 +3,7 @@ import { messages } from '@/db/schema';
 import type { MessageRow, StoredAnnotation, StoredEvent, StoredOptions, StoredStoryboard, StoredUsage } from '@/db/schema';
 import { db } from '../db';
 import { publicUrl } from '../storage';
-import { DEFAULT_OPTIONS, type MessageDTO, type RequestOptions, type ResolvedAnnotation } from './types';
+import { DEFAULT_OPTIONS, isTier, type MessageDTO, type RequestOptions, type ResolvedAnnotation } from './types';
 
 export function annotationDto(a: StoredAnnotation): ResolvedAnnotation {
   return {
@@ -21,7 +21,12 @@ export function annotationDto(a: StoredAnnotation): ResolvedAnnotation {
 
 /** A request's toggles with the defaults filled in. */
 export function optionsOf(m: Pick<MessageRow, 'options'> | null | undefined): RequestOptions {
-  return { ...DEFAULT_OPTIONS, ...Object.fromEntries(Object.entries(m?.options ?? {}).filter(([k, v]) => k in DEFAULT_OPTIONS && typeof v === 'boolean')) };
+  const o = m?.options ?? {};
+  return {
+    ...DEFAULT_OPTIONS,
+    ...Object.fromEntries(Object.entries(o).filter(([k, v]) => k in DEFAULT_OPTIONS && typeof v === 'boolean')),
+    tier: isTier(o.tier) ? o.tier : DEFAULT_OPTIONS.tier,
+  };
 }
 
 /** `approvedIds`: storyboard messages that an 'approve' message points at (the state passes them). */
