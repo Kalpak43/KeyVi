@@ -10,3 +10,9 @@ next-env.d.ts
 scripts/.out
 scripts/audio-library/out
 __pycache__
+
+# Internal notes and progress docs (kept locally, not published)
+CLAUDE.md
+not_looked_at.md
+docs/HARNESS.md
+docs/motion/

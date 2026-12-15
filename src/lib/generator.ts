@@ -6,6 +6,7 @@ import { classify, pathProblem } from './files';
 import { z } from 'zod';
 import { fontSpecSchema, type FontSpec } from './fonts';
 import { importsKit, KIT_PATH, kitSource } from './kit';
+import { importsKv, KV_PATH, kvSource } from './kv';
 
 /**
  * Deck generators ("code mode"): the model writes a Python program that builds the deck (helpers for repeated parts,
@@ -25,6 +26,8 @@ const MAX_OUTPUT_FILES = 300;
 const MAX_OUTPUT_BYTES = 40_000_000;
 const MAX_INPUT_FILE_BYTES = 4_000_000;
 const MAX_LOG_CHARS = 4_000;   // the kit prints its summary, PICTURE CHECK and LAYOUT warnings
+/** stdout kept for the fonts line even when the log shown is short (kv prints it after a long CHECK) */
+const FONTS_LINE_ROOM = 40_000;
 
 export const GENERATOR_HELP =
   'The generator is a Python 3 program (a .py file in the workspace, e.g. gen.py) that builds the deck: it writes deck.html (and subdecks/*.html, CSS…) with plain open(path, "w") at the paths the deck uses, relative to the workspace root. It may import other .py files of the workspace and read its text files (JSON data…); standard library only. It cannot start processes, use the network, or touch files outside the workspace; 30 s limit. Every file it creates or changes becomes part of the workspace. print() output (first 2,000 characters) is returned: print a one-line summary such as "62 keyframes, 95 s".';
@@ -179,7 +182,8 @@ async function walk(dir: string, base = ''): Promise<string[]> {
 }
 
 /** Run the generator at `genPath` among `inputs` and return the files it created or changed. Throws GeneratorError with a message for the model. */
-export async function runGenerator(genPath: string, inputs: GeneratorInput[]): Promise<GeneratorRun> {
+export async function runGenerator(genPath: string, inputs: GeneratorInput[], opts: { maxLog?: number } = {}): Promise<GeneratorRun> {
+  const maxLog = opts.maxLog ?? MAX_LOG_CHARS;
   const problem = pathProblem(genPath);
   if (problem) throw new GeneratorError(`bad generator path "${genPath}": ${problem}`);
   if (!genPath.endsWith('.py')) throw new GeneratorError(`the generator must be a Python file ending in .py (got "${genPath}")`);
@@ -187,6 +191,12 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
   // the house-style kit is importable by every generator (MCP and Studio); a file of the same name in the inputs wins
   // legacy: a gen.py written with the old kit still gets it (new generators are free Python and never import it)
   if (!inputs.some((f) => f.path === KIT_PATH) && inputs.some((f) => f.path.endsWith('.py') && importsKit(f.content))) inputs = [...inputs, { path: KIT_PATH, content: kitSource() }];
+  // the kv runtime (runtime/kv.py, the Studio harness): added when a program imports it; a workspace kv.py wins
+  if (!inputs.some((f) => f.path === KV_PATH) && inputs.some((f) => f.path.endsWith('.py') && importsKv(f.content))) {
+    const kv = kvSource();
+    if (kv === null) throw new GeneratorError('the program imports kv, but the kv runtime (runtime/kv.py) is not installed on this server.');
+    inputs = [...inputs, { path: KV_PATH, content: kv }];
+  }
 
   const started = Date.now();
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 's2v-gen-')));
@@ -222,7 +232,7 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
           child.kill('SIGKILL');
         }, GENERATOR_TIMEOUT_MS);
         child.stdout.setEncoding('utf8').on('data', (c: string) => {
-          if (out.length < MAX_LOG_CHARS) out += c;
+          if (out.length < Math.max(maxLog, FONTS_LINE_ROOM)) out += c;
         });
         child.stderr.setEncoding('utf8').on('data', (c: string) => {
           errText += c;
@@ -238,7 +248,7 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
         });
       },
     );
-    const logs = scrub(stdout).slice(0, MAX_LOG_CHARS);
+    const logs = scrub(stdout).slice(0, maxLog);
     // the boot script writes the call counts on one marked line; the traceback (if any) can come after it
     let calls: Record<string, number> = {};
     const errOut = stderr.replace(/\n?@@S2V-CALLS@@(.*)\n?/, (_, json: string) => {
@@ -281,7 +291,7 @@ export async function runGenerator(genPath: string, inputs: GeneratorInput[]): P
     if (files.length === 0) throw new GeneratorError(`generator ${genPath} ran but created or changed no files: it must write the deck with open(path, "w").${printed}`);
     if (files.length > MAX_OUTPUT_FILES) throw new GeneratorError(`generator ${genPath} wrote ${files.length} files (limit ${MAX_OUTPUT_FILES}); nothing was written.`);
     if (total > MAX_OUTPUT_BYTES) throw new GeneratorError(`generator ${genPath} wrote ${total} bytes (limit ${MAX_OUTPUT_BYTES}); nothing was written.`);
-    const code_ = inputs.filter((f) => f.path.endsWith('.py') && f.path !== 's2v_kit.py').map((f) => f.content);
+    const code_ = inputs.filter((f) => f.path.endsWith('.py') && f.path !== KIT_PATH && f.path !== KV_PATH).map((f) => f.content);
     return { files, logs, seconds: (Date.now() - started) / 1000, check: generatorCheck(genPath, code_, files, calls), fonts: printedFonts(stdout) };
   } finally {
     await rm(tmp, { recursive: true, force: true });

@@ -31,6 +31,8 @@ export interface SheetParams {
   frames?: number[];
   /** outlined on every tile */
   region?: { x: number; y: number; w: number; h: number } | null;
+  /** per tile, replaces the tile's own label in the image and the legend (e.g. "beat 3") */
+  labels?: string[];
 }
 
 export interface Sheet {
@@ -136,12 +138,15 @@ export async function buildContactSheet(p: SheetParams): Promise<Sheet> {
   if (!plan || !vk) throw new SheetError(`Version ${v.number} has no video or plan.`);
 
   const { frames, note } = pickFrames(plan, p);
-  const tiles = frames.map((f) => tileFor(plan, f));
+  const tiles = frames.map((f, i) => {
+    const t = tileFor(plan, f);
+    return p.labels?.[i] ? { ...t, label: p.labels[i] } : t;
+  });
   const columns = Math.max(1, Math.min(8, p.columns ?? 4, tiles.length));
   const tw = Math.max(160, Math.min(1280, p.width ?? 480));
   const th = Math.round((tw * plan.canvas.height) / plan.canvas.width);
 
-  const hash = createHash('sha1').update(JSON.stringify({ frames, columns, tw, v: 2, ...(p.region ? { r: p.region } : {}) })).digest('hex').slice(0, 16);
+  const hash = createHash('sha1').update(JSON.stringify({ frames, columns, tw, v: 2, ...(p.region ? { r: p.region } : {}), ...(p.labels ? { l: p.labels } : {}) })).digest('hex').slice(0, 16);
   const key = `projects/${p.projectId}/v${v.number}/sheets/${hash}.png`;
   const hit = await getObjectOrNull(key);
   if (hit) return { png: hit, url: publicUrl(key), version: v.number, tiles, note };
@@ -156,7 +161,7 @@ export async function buildContactSheet(p: SheetParams): Promise<Sheet> {
     if (!png) throw new SheetError(`Could not read frame ${tiles[i].frame} of version ${v.number}.`);
     if (p.region) png = await outlineImage(png, p.region);
     comps.push({
-      input: await labelled(png, `${i + 1}  ${tiles[i].label}`, tw, th),
+      input: await labelled(png, p.labels?.[i] ? tiles[i].label : `${i + 1}  ${tiles[i].label}`, tw, th),
       left: GUTTER + (i % columns) * (tw + GUTTER),
       top: GUTTER + Math.floor(i / columns) * (th + GUTTER),
     });

@@ -241,7 +241,7 @@ export const GEN_TOOLS: LlmTool[] = TOOLS.filter((t) => GEN_TOOL_NAMES.has(t.nam
 const ok = (text: string, detail?: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: false, detail });
 const err = (text: string): ToolOutcome => ({ parts: [{ type: 'text', text }], isError: true, detail: text });
 
-const fmtDiag = (ds: Diagnostic[], code?: string) => summariseDiagnostics(ds, { code, lintTool: 'lint' });
+export const fmtDiag = (ds: Diagnostic[], code?: string) => summariseDiagnostics(ds, { code, lintTool: 'lint' });
 
 /** A one-line description for the activity feed. */
 export function summarise(name: string, input: Record<string, unknown>): string {
@@ -568,7 +568,7 @@ function nearText(text: string, oldString: string): string {
 }
 
 /** Create the generator from `code`, or apply `edits` to it; all edits apply or none. Returns a one-line note. */
-async function changeGenerator(
+export async function changeGenerator(
   ws: Workspace,
   genPath: string,
   code: string | undefined,
@@ -594,14 +594,14 @@ async function changeGenerator(
 }
 
 /** The files to lint or render: workspace + Google Fonts (withFonts) + the sound the deck asks for (Phase 9), with its summary line. */
-async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, remember = false, options?: RequestOptions): Promise<{ files: DeckFile[]; audio: string }> {
+export async function deckFor(ws: Workspace, fonts: z.infer<typeof fontsSchema>, remember = false, options?: RequestOptions): Promise<{ files: DeckFile[]; audio: string }> {
   const fx = await expandEffects(await withFonts(ws, fonts, remember));
   const r = await prepareAudio(ws.entry, muteDeck(fx.files as DeckFile[], options));
   return { files: r.files, audio: [fx.report, r.summary].filter(Boolean).join('\n') };
 }
 
 /** What the request's audio toggles ask for but the deck lacks (a model once wrote music=None into a draft). */
-function missingAudio(deck: string, o: RequestOptions): string {
+export function missingAudio(deck: string, o: RequestOptions): string {
   const out: string[] = [];
   if (o.narration && !/\sdata-say=/.test(deck)) out.push('narration is ON but the deck has no spoken lines: give the keyframes data-say lines');
   if (o.sound && !/\sdata-music=/.test(deck)) out.push('music and sound effects are ON but the deck has no music: add data-music="<mood>" to <main data-deck> and data-sfx where things land');
@@ -725,7 +725,7 @@ async function withFonts(ws: Workspace, fonts: z.infer<typeof fontsSchema>, reme
 }
 
 /** For a request with annotations: the same frames of the NEW version, cropped to the marked region when there is one. */
-async function afterAnnotations(ctx: ToolContext, newVersion: number): Promise<ToolPart[]> {
+export async function afterAnnotations(ctx: ToolContext, newVersion: number): Promise<ToolPart[]> {
   const anns = ctx.annotations ?? [];
   if (!anns.length) return [];
   const out: ToolPart[] = [];

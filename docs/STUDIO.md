@@ -177,7 +177,114 @@ What `POST /api/projects/[id]/messages` does:
 
 ## The agent
 
-Code: `src/lib/studio/agent.ts` (loop), `tools.ts` (tools), `workspace.ts`, `annotations.ts`, `sheet.ts`, `timeline.ts`, `llm/` (providers).
+Code: `src/lib/studio/agent.ts` (registry, queue, routing, the old loop), `harness/` (the harness, below), `run-shared.ts`
+(events, history, annotations, steer pickup, marks, seen images: shared by both loops), `tools.ts` (tools), `workspace.ts`,
+`annotations.ts`, `sheet.ts`, `timeline.ts`, `llm/` (providers).
+
+### Two loops
+
+`runAgent` creates the workspace and routes the run (`usesHarness` in `harness/index.ts`):
+
+- **Harness** (`runHarness`, code in `src/lib/studio/harness/`): every new video (no base version), every storyboard run
+  (`mode: 'plan'`), every approval, and change requests whose base version's `gen.py` imports the kv runtime
+  (`from kv import …` / `import kv`).
+- **Old loop** (`runLegacy` in `agent.ts`, unchanged): change requests to hand-made decks and to free generators
+  (a `gen.py` that does not import kv). Everything from "Workspace" to "Output review" below describes it, except where
+  the harness section says otherwise.
+
+### Harness
+
+Phases: **direct** (new videos) → **build** ⇄ **critic**. Same registry, `EventLog`, queue, cancel, steer pickup (build
+phase), usage, cutoffs, failed-build note and stop (4 / 6 failed `build` calls in a row), 40-turn limit and seen-image
+dropping as the old loop.
+
+- **Direct** (`harness/director.ts`): one conversation (history plus the request, the toggles, the uploads, the latest
+  storyboard to revise, storyboard marks), system prompt `director.md` + `craft.md`, one tool `submit_treatment`
+  (the `Storyboard` schema with the field descriptions in the runtime's terms; validated by `parseStoryboard`, toggles
+  applied by `applyOptions`; at most 4 calls, one reminder). With `plan` on, the treatment is stored as a storyboard
+  (`kind: 'storyboard'`) and the run ends: the user approves it as before, but there is no silent draft and no frames
+  any more (`frames`, `draftKey`, `draftNote` stay for old storyboards). With `plan` off the treatment is kept on the
+  assistant message (`storyboard`, no `kind`, so no card) and the same run goes on to build.
+- **Build** (`harness/builder.ts`): a fresh conversation for a new video (the request, "beat n = the n-th `v.beat`",
+  the canvas, the toggles in runtime terms, the uploads, the treatment), or history plus a change turn (the request,
+  the current `gen.py`, the current video as one tile per beat, annotations with "a frame's slide number is its beat
+  number", storyboard marks). An approval (`kind === 'approve'`) builds from the approved storyboard. System prompt:
+  `builder.md` + `craft.md` + `runtime/REFERENCE.md` + ONE example program from `runtime/examples/`, chosen by the kind
+  of video and the canvas (`kindOf`, `builderSystem` in `harness/prompts.ts`): the director writes the kind at the start
+  of the treatment's `format` ("Promo · Short 1080x1920"; kinds explainer, promo, announcement, data story, tutorial,
+  other; the Storyboard type is unchanged). A promo, ad, launch, announcement or kinetic-type video gets a `promo_*`
+  example; otherwise, or when there is none, `short_*` for a vertical canvas and `long_*` for the others, then any
+  example that is not a promo, then any. A format without a kind falls back to keywords in the idea and the request.
+  The prompts frame the craft as general (explainers, promos, data stories, announcements, tutorials on the user's
+  images); the runtime's layouts are helpers, and Image, Html, Svg and free CSS timelines are first-class. The s2v guide and the effects catalogue are not in it.
+  Tools:
+
+| Tool | Does |
+| --- | --- |
+| `build` | `{code?, edits?: [{old_string, new_string}], note, render?}`. Writes or edits `gen.py` (all edits or none; code and edits are kept when the run fails), runs it (`runGenerator`, which adds `runtime/kv.py` as `kv.py`), checks the deck, adds the fonts from the runtime's `fonts for render:` line and the sound, renders a new version (`renderAndStore`) and returns what the program printed (the runtime's CHECK, up to 12,000 characters, without the fonts line), the render line, deck warnings grouped by code, and contact sheets with ONE tile per beat labelled `beat n` (middle of the beat's hold; 360 px tiles 6 per row on a vertical canvas, 480 px 4 per row landscape, 400 px 5 per row square; 32 beats per sheet), plus the annotated frames again for annotated requests. A traceback, deck errors or a failed render come back as an error. `render: false` runs and checks only |
+| `frames` | `{beats: number[], at?: 'hold' \| 'transition' \| 'both'}`: frames of the latest rendered version, long side 960 px, at the middle of each beat's hold and/or of the transition into it; at most 8 images |
+| `list_voices` | As in the old loop |
+
+  Beats come from the version's stored `beats.json` (`beats[].slide`, 1-based; written by the runtime), else one per
+  slide of `plan.json` (`harness/beats.ts`).
+- **Critic** (`harness/critic.ts`): when the builder ends its turn after a new rendered version, a separate call with
+  `critic.md` + `craft.md` and one tool `submit_review {verdict: 'pass' | 'fix', fixes: [{beat, problem, fix}]}` (at
+  most 8 fixes; `fix` without fixes counts as `pass`). It sees the request, the treatment (this run's, else the
+  project's latest), the version's CHECK, one frame per beat (middle of the hold, long side 640 px, up to 40) and the
+  version's motion scan (below) with its strips, never the builder's conversation. Fixes go to the builder as one `CRITIC REVIEW` turn ("one build with edits"); the next
+  rendered version is reviewed again while rounds remain: at most **2** critic calls for a new video, **1** for a change
+  request. Fixes that never landed in a new version (the builder stopped, or builds kept failing) are listed in the
+  final message under "Still open after the critic's review". Each critic call is a `critic` event (`critic v3 (round 1
+  of 2)`, detail `pass` or `2 fixes`) and its tokens count in the run's usage.
+- **Nudges**: no video yet (new video: once), `gen.py` changed after the last render (once), steer messages not yet
+  rendered (twice), critic fixes not built (once). A new video that ends without a rendered version fails the run.
+- **Prompts** (`harness/prompts/*.md`: `craft.md` the shared craft card, `director.md`, `builder.md`, `critic.md`) and
+  the runtime files are read from disk and re-read when they change (`harness/prompts.ts`); a missing file only drops
+  its section. The Docker image copies `src/lib/studio/harness/prompts` and `runtime/`.
+- The old loop's output review and layout check, the planner prompt, drafts, `PREAMBLE`, `GEN_PREAMBLE` and the house
+  docs are not used by the harness.
+
+### Motion scan
+
+Code: `harness/motion-scan.ts`, called by `build` after every successful render. The critic sees hold frames only, so a
+glitch inside a transition (a label that leaves its circle, jumps back to an earlier place and rejoins it during a
+morph) would ship; the scan looks at the transitions themselves.
+
+- **Input.** The version's `video.mp4` and `plan.json` from the bucket. Only transition segments are decoded (plus 2
+  frames either side and 2 for context), once, by one ffmpeg call: grayscale, 320 px on the long side. `cut` transitions
+  are skipped; in a `… cut` transition (`zoom-in cut`) the cut frame (the largest change) and its neighbours are skipped.
+- **JUMP** (split or teleport). A pair (n−1, n) whose changed pixels (|Δ| > 16 gray levels, at least 40) are more than
+  2× the average of its four neighbouring pairs. Then edge maps: regions whose edges vanished (P) and regions whose
+  edges appeared (Q, strength change > 60), at least 12 px, centres at least 30 px apart (≈ 180 canvas px on 1920).
+  Q's new pattern is looked for in frame n−1 around P, and P's old pattern in frame n around Q (±6 px). The far match
+  must be under 0.63 × the better of two other explanations: the pattern at its own place (it stayed and changed style)
+  and the pattern already at the far place in the same frame (a look-alike, such as two circles whose strokes thicken
+  at once). It must land: Q's pattern is still near Q in frame n+1 (a fast move or a camera whip keeps going). In-place
+  instant swaps (a recolour, a shape or a number changing at once) spike too but displace nothing, so they are not
+  reported.
+- **BLINK.** A patch of at least 40 px whose pixels in frame n differ from n−1 and n+1 while n−1 and n+1 agree; the
+  area around it (12 px) must be still in n−2, n−1, n+1, n+2 (at most 0.2 changed pixels per patch pixel), and the
+  patch's detail must not be found within 40 px in n−1 or n+1 (something flying through fast, or entering from off
+  screen, also covers a spot for one frame), with the same look-alike rule as a jump.
+- **Events** carry frame, time, transition (from beat → to beat, beat n = slide n, 1-based), kind and the changed
+  region in canvas px (for a jump, where the content left and where it landed). Events closer than 3 frames are one.
+- **Where it shows up.** The `build` result gets a `MOTION SCAN` section (one line per event, at most 6, or "no
+  glitches found") and, for the 3 largest events, one image each: frames n−2, n−1, n, n+1 side by side, cropped around
+  the region with a margin (at least 40% of the canvas each way), the region outlined in magenta, 420 px tiles (300 px
+  on a vertical canvas). The build event's detail adds "N motion glitches". The critic gets the same section and
+  strips; `critic.md` makes each event a hard problem unless the strip shows it is intended; `builder.md` names the
+  usual causes (parts of one thing made as separate objects: group them; a text change overlapping a move) and says to
+  fix them in `gen.py` and build again. When the last version still has events and no critic passed it (rounds used
+  up, or the review was skipped), they are listed in the final message under "Motion glitches still in vN".
+- **Calibration** (2026-12-15). `2r7aca6wn3hs` v1–v4 (1920×1080, 57 s, 20 transitions): the label jump in both morphs
+  where it happens, 8 of 8, and nothing else; `l7c7wqf4ib0b` v1–v2 and `oflq7m7d5pi2` v8–v9 (1080×1920, 18–24
+  transitions, a highlight box sliding over cells, camera pans, moving captions with text changes): no events. Real
+  jumps score 0.37–0.59, the closest look-alikes 0.68. A synthetic one-frame vanish of a still object is found. No
+  real blink was available to test.
+- **Cost.** No model call. About 1.1–1.9 s for a 50–65 s video at 30 fps (decode ≈ 1 s, strips ≈ 0.1 s each), logged
+  as `[studio] motion scan of vN: … ms`. The strips are up to 3 extra images in the build result and in the critic
+  call. Without ffmpeg (`FFMPEG` overrides the binary) the section says "MOTION SCAN skipped: ffmpeg is not
+  installed." and the build goes on; any other failure is skipped the same way. The web image installs ffmpeg.
 
 ### Workspace
 
@@ -212,6 +319,10 @@ Google Fonts go in the `fonts` input of `render`, as for MCP (`src/lib/fonts.ts`
 
 ### Planner and storyboard
 
+Since harness v2 every storyboard run goes to the harness's **direct** phase (above): no planner prompt, no draft, no
+frames. The toggles, the storyboard card and panel, marks and approval below still apply; what follows about the planner
+prompt and the draft describes the old code, which no route reaches any more.
+
 A request carries three toggles (`RequestOptions`: `narration`, `sound` = music and sound effects, `plan`), set as
 switches in the Video settings popover (home and workspace composer, remembered in the browser; the workspace shows plan
 first only before the first video) and stored in `messages.options`. It also carries a **tier** (`RequestOptions.tier`,
@@ -240,7 +351,7 @@ The toggles are also enforced on the deck: with narration off `muteDeck` removes
 
 ### System prompt
 
-**Generator mode** (`isGenVideo` in `agent.ts`: every new video, and a base version with a `gen.py`): gen.py is a free
+**Generator mode** (`isGenVideo` in `agent.ts`; since harness v2 only change requests to a base version whose `gen.py` does not import kv reach it): gen.py is a free
 Python program that writes the deck; no building-block library is imposed. The model gets `GEN_PREAMBLE` (role, the
 new-video and change-request workflows, a few rules), the essence of motion graphics, **how to write gen.py**
 (`docs/video-pipeline/generator-guide.md`, read by `generatorGuide()` in `src/lib/generator-guide.ts`: the deck, which
@@ -305,7 +416,7 @@ After each successful `render` with an annotated request, the tool result adds, 
 
 ### Output review
 
-The harness checks every output before the user sees it, in the draft phase (the storyboard frames) and the build phase
+Old loop only (the harness has its critic). The old loop checks every output before the user sees it, in the draft phase (the storyboard frames) and the build phase
 (each new version). Two sensors, after the pattern of generator/evaluator harnesses:
 
 - **Layout check** (`src/lib/studio/layout-check.ts`, deterministic). It reads the `measurements.json` and `plan.json`
@@ -397,8 +508,8 @@ with an edit, and the second review passes). It also reports how many images and
 
 - **Modes.** `keyframes` (default): one tile per hold (its middle frame) and one per transition that is not a cut (its middle frame). `range`: `count` frames (default 12) spread evenly from `from_frame` to `to_frame`. Explicit `frames` override both.
 - **Limits.** At most 32 tiles. A longer keyframes sheet keeps every hold and spreads the transitions that fit; with more than 32 holds it shows every n-th hold. The result says so in a note. Columns 1..8 (default 4), tile width 160..1280 (default 480).
-- **Labels.** Each tile has a bar with `<n>  f<frame> · <time> s · K<slide>` or, in a transition, `K<from>→K<to> <kind>`. A text legend lists the same per tile, and the sheet URL.
-- **Caching.** The sheet is stored at `projects/<id>/v<n>/sheets/<hash>.png`. The hash is the SHA-1 (16 hex digits) of the frame list, columns, tile width, a format number and the region if there is one. A second request for the same sheet reads it from the bucket.
+- **Labels.** Each tile has a bar with `<n>  f<frame> · <time> s · K<slide>` or, in a transition, `K<from>→K<to> <kind>`. A text legend lists the same per tile, and the sheet URL. `labels` (one per tile, used by the harness's beat sheets: `beat n`) replace a tile's label in the image.
+- **Caching.** The sheet is stored at `projects/<id>/v<n>/sheets/<hash>.png`. The hash is the SHA-1 (16 hex digits) of the frame list, columns, tile width, a format number, the region and the labels if given. A second request for the same sheet reads it from the bucket.
 - **Regions.** With a region, it is outlined on every tile.
 
 ## Annotations: how they are stored
@@ -422,6 +533,8 @@ Verified (as reported by the owner and the engineers who built it):
 - **Fake provider.** The queue features (queued, paused, Resume, remove, *Send now*) and the span features were tested with it, as were start, Stop, failure and Retry.
 
 - **Cost work (2026-11-18 → 21), on branch `slide-tools`.** Typecheck clean. Slide tools checked locally on `examples/revenue.html` (insert, copy, move, delete back to a byte-identical file; names, duplicate and invalid names refused; failed batches change nothing). Real Gemini runs with the new tools: projects `xz0pbj6evraz`, `m5y1oqxasn75`, `eetl01045usi`, `ysukv9edmpdf` (figures in the repo CLAUDE.md, "Agent cost and quality"). The motion check was run on decks from those projects and on Opus's `4c5ela4vgsjm`.
+
+- **Harness v2 (2026-12-14, branch `harness-v2`).** Typecheck and lint clean. With `LLM_PROVIDER=fake` on the dev server: plan-first (director only, storyboard card), approve → build → critic, plan off with `defect` (direct → build v1 → critic finds 1 fix → build v2 with edits → critic pass), a change request with a region annotation on a kv video (harness path, current video as one tile per beat, annotation images, build v3, 1 critic round), a build with the runtime missing (the error comes back, the run fails as "finished without rendering"). The example choice by kind and shape was checked by calling `kindOf` / `builderSystem`. Not exercised: the `frames` tool, *Send now* during a harness run, a real model.
 
 Not verified:
 

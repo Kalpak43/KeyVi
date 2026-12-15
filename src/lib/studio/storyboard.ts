@@ -117,3 +117,17 @@ export function audioLine(o: RequestOptions): string {
     : 'Music and sound effects OFF: no data-music and no data-sfx anywhere.';
   return `${voice} ${sound}`;
 }
+
+/** The user's toggles win over what the planner (or director) wrote. */
+export function applyOptions(sb: Storyboard, o: RequestOptions): Storyboard {
+  return {
+    ...sb,
+    narration: o.narration,
+    music: o.sound ? sb.music : null,
+    sfx: o.sound ? sb.sfx : false,
+    scenes: sb.scenes.map((sc) => ({
+      ...sc,
+      beats: sc.beats.map((b) => ({ ...b, say: o.narration ? b.say : undefined, sfx: o.sound ? b.sfx : undefined })),
+    })),
+  };
+}

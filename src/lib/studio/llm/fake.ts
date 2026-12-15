@@ -1,9 +1,11 @@
 /**
  * DEV ONLY: scripted provider for exercising Studio's running UI without an API key.
- * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools: in generator mode one generate with
- * a tiny free generator (media animations, beats.json); otherwise files, lint, render.
+ * Enabled only by LLM_PROVIDER=fake (never auto-selected). It drives the real tools. Harness: the
+ * director submits a 3-beat treatment, the builder builds a small kv program (a change request edits it), the critic
+ * passes. Old loop: in generator mode one generate with a tiny free generator (media animations, beats.json);
+ * otherwise files, lint, render.
  * Prompt words: "slow" (long pauses, for cancelling), "fail" (the run errors), "square" / "portrait" (canvas), "defect"
- * (the first output review finds one hard problem, so the fix round runs).
+ * (the first review or critic round finds one problem, so the fix round runs).
  */
 import type { LlmMessage, LlmProvider, LlmTurnRequest, LlmTurnResult } from './types';
 
@@ -54,6 +56,8 @@ export function fakeProvider(_key: string, model: string): LlmProvider {
         stop: 'tool_use',
       });
       const [w, h] = /portrait/i.test(text) ? [1080, 1920] : /square/i.test(text) ? [1080, 1080] : [1280, 720];
+      const harness = await harnessTurn(req, text, step, ms, call, w, h);
+      if (harness) return harness;
       // planner: one storyboard (the toggles come back from the platform as it applies them)
       if (req.tools.some((t) => t.name === 'submit_storyboard')) {
         if (step === 0) {
@@ -155,4 +159,98 @@ export function fakeProvider(_key: string, model: string): LlmProvider {
       }
     },
   };
+}
+
+type Call = (name: string, input: Record<string, unknown>) => LlmTurnResult;
+const hasText = (m: LlmMessage, re: RegExp) => m.content.some((p) => p.type === 'text' && re.test(p.text));
+
+/** A small kv program: one dot that grows, sends out copies, and the camera pushes in. */
+function kvProgram(w: number, h: number, music: boolean): string {
+  const fmt = h > w ? 'short' : w === h ? 'square' : 'long';
+  return [
+    'from kv import *',
+    'BG = "#101418"',
+    `v = Video("${fmt}", look=Look(bg=BG, ink="#EEF1F5", muted="#5F6B7A", accent="#FF8A3D", accent2="#4CC9F0", font="Space Grotesk")${music ? ', music="calm pulse"' : ''}, target=7)`,
+    'dot = Circle(90)',
+    'kids = [Circle(50) for _ in range(3)]',
+    'name = Text("x 3")',
+    'v.scene("dot")',
+    'v.beat("It starts with one dot.", show(dot, how="pop"), sfx="pop")',
+    'v.beat("Then it makes three copies.", *[show(k, frm=dot) for k in kids])',
+    'v.beat("Each one is the same.", show(name), camera(zoom=1.3))',
+    'v.build()',
+  ].join('\n');
+}
+
+/** The harness roles (director, builder, critic), or null for the old loop. */
+async function harnessTurn(req: LlmTurnRequest, text: string, step: number, ms: number, call: Call, w: number, h: number): Promise<LlmTurnResult | null> {
+  const tool = (n: string) => req.tools.find((t) => t.name === n);
+  // the critic: with the word "defect" in the request, round 1 asks for one fix, otherwise it passes
+  const review = tool('submit_review');
+  if (review && 'fixes' in ((review.inputSchema.properties as Record<string, unknown> | undefined) ?? {})) {
+    await sleep(ms, req.signal);
+    const round1 = req.messages.some((m) => hasText(m, /Critic round 1 of/));
+    const fixes = /\bdefect\b/i.test(text) && round1 ? [{ beat: 1, problem: 'fake: the dot is small in an empty frame.', fix: 'fake: make the dot bigger.' }] : [];
+    return call('submit_review', { verdict: fixes.length ? 'fix' : 'pass', fixes });
+  }
+  // the director: one treatment, then a sentence for the user
+  if (tool('submit_treatment')) {
+    if (step === 0) {
+      if (/\bfail\b/i.test(text)) throw new Error('Fake provider: scripted failure');
+      await say(req, 'Planning the video. ', ms);
+      const sb = {
+        title: text.slice(0, 40) || 'Fake video',
+        idea: 'One dot that sends out copies of itself.',
+        look: 'bg #101418, ink #EEF1F5, muted #5F6B7A, accent #FF8A3D, accent2 #4CC9F0; Space Grotesk.',
+        format: `${/\bpromo\b/i.test(text) ? 'Promo' : 'Explainer'} · ${h > w ? 'Short 1080x1920' : w === h ? 'Square 1080x1080' : `Long ${w}x${h}`}`,
+        seconds: 7,
+        narration: true,
+        music: 'calm',
+        sfx: true,
+        scenes: [
+          {
+            name: 'The dot',
+            beats: [
+              { picture: 'One big dot in the middle.', motion: 'show the dot (pop).', say: 'It starts with one dot.', sfx: 'pop' },
+              { picture: 'The dot and three small copies below it.', motion: 'show three copies from the dot.', say: 'Then it makes three copies.' },
+              { picture: 'The copies, close up, with "x 3".', motion: 'camera push in on the copies.', say: 'Each one is the same.', words: 'x 3' },
+            ],
+          },
+        ],
+      };
+      return { content: [{ type: 'text', text: 'Here is the plan. ' }, ...call('submit_treatment', sb).content], stop: 'tool_use' };
+    }
+    const msg = 'Storyboard ready: one dot that copies itself. [fake provider, director]';
+    await say(req, msg, ms);
+    return { content: [{ type: 'text', text: msg }], stop: 'end' };
+  }
+  if (!tool('build')) return null;
+  // the builder
+  const last = req.messages[req.messages.length - 1];
+  const change = req.messages.some((m) => hasText(m, /The current gen\.py:/));
+  if (step > 0 && last?.role === 'user' && hasText(last, /^CRITIC REVIEW/)) {
+    await say(req, 'Making the critic\'s fixes. ', ms);
+    return { content: [{ type: 'text', text: 'Making the critic\'s fixes. ' }, ...call('build', { note: 'fake: critic fix', edits: [{ old_string: 'dot = Circle(90)', new_string: 'dot = Circle(140)' }] }).content], stop: 'tool_use' };
+  }
+  const updates = req.messages.flatMap((m) => m.content).filter((p) => p.type === 'text' && /^Update \d+:/.test(p.text)).length;
+  const lastUpdate = req.messages.findLastIndex((m) => hasText(m, /^Update \d+:/));
+  const lastBuild = req.messages.findLastIndex((m) => m.content.some((p) => p.type === 'tool_result' && p.name === 'build' && !p.isError));
+  if (step > 0 && updates > 0 && lastUpdate >= lastBuild) {
+    await say(req, 'Applying the update. ', ms);
+    return { content: [{ type: 'text', text: 'Applying the update. ' }, ...call('build', { note: `fake: update ${updates}`, edits: [{ old_string: 'Text("x 3', new_string: 'Text("x 3!' }] }).content], stop: 'tool_use' };
+  }
+  if (step === 0) {
+    if (/\bfail\b/i.test(text)) throw new Error('Fake provider: scripted failure');
+    if (change) {
+      await say(req, 'Changing the dot. ', ms);
+      return { content: [{ type: 'text', text: 'Changing the dot. ' }, ...call('build', { note: `fake: ${text.slice(0, 60)}`, edits: [{ old_string: 'BG = "', new_string: `BG = "#${['2A1A14', '1A2A14', '14202A'][text.length % 3]}" or "` }] }).content], stop: 'tool_use' };
+    }
+    await say(req, 'Writing gen.py. ', ms);
+    const music = !req.messages.some((m) => hasText(m, /Music and sound effects OFF/));
+    return { content: [{ type: 'text', text: 'Writing gen.py. ' }, ...call('build', { code: kvProgram(w, h, music), note: `fake: ${text.slice(0, 60)}` }).content], stop: 'tool_use' };
+  }
+  const images = req.messages.flatMap((m) => m.content.flatMap((p) => (p.type === 'tool_result' ? p.content : [p]))).filter((p) => p.type === 'image').length;
+  const msg = `Done: a dot that sends out three copies, then the camera pushes in. [fake provider, harness; ${images} image(s), ${updates} update(s)]`;
+  await say(req, msg, ms);
+  return { content: [{ type: 'text', text: msg }], stop: 'end' };
 }

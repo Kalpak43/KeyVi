@@ -2,34 +2,32 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
 import { messages } from '@/db/schema';
-import type { MessageRow, StoredAnnotation, StoredEvent, StoredUsage } from '@/db/schema';
+import type { MessageRow, StoredAnnotation, StoredEvent } from '@/db/schema';
 import { db } from '../db';
 import * as s2v from '../s2v';
-import { annotationImages, cropRegion, describeAnnotations, outlineImage, spanLegend } from './annotations';
 import { buildContactSheet, sheetLegend } from './sheet';
 import { getVersion, latestVersion } from '../projects';
 import { getProvider, type LlmProvider } from './llm';
 import { effectsCatalogue, generatorGuide } from '../generator-guide';
-import { getObjectOrNull, keyOfPublicUrl, putObject } from '../storage';
+import { getObjectOrNull, putObject } from '../storage';
 import type { LlmMessage, LlmPart, LlmToolResultPart, LlmUsage } from './llm/types';
 import { claimForRun, createAssistantMessage, getMessage, listMessages, optionsOf, requeue, setPickedVersions, steerToQueue, takeSteer, updateMessage } from './messages';
-import { audioLine, parseStoryboard, storyboardText, SUBMIT_STORYBOARD } from './storyboard';
-import type { BeatMark, RequestOptions, Storyboard } from './types';
+import { applyOptions, audioLine, parseStoryboard, storyboardText, SUBMIT_STORYBOARD } from './storyboard';
+import type { RequestOptions, Storyboard } from './types';
 import { executeTool, GEN_TOOLS, summarise, TOOLS, type ToolOutcome } from './tools';
 import { GENERATOR_HELP } from '../generator';
 import { CRAFT_MARK, videoCraft } from '../video-craft';
 import { addUsage, emptyUsage } from './usage';
 import { defectLines, reviewOutput, type ReviewSubject } from './review';
 import { Workspace } from './workspace';
+import { addUser, AgentFailure, annotationParts, beatMarkParts, dropSeenImages, EventLog, historyMessages, humanError, pickupParts, trunc } from './run-shared';
+import { runHarness, usesHarness } from './harness';
 
 const MAX_TURNS = 40;
 const FAILED_NOTE = 4;
 const FAILED_STOP = 6;
 /** Reviews of the output per phase (draft, build): a review with problems sends one fix request, except the last. */
 const REVIEW_ROUNDS = 2;
-const MAX_HISTORY_MESSAGES = 16;
-const MAX_HISTORY_CHARS = 2500;
-const FLUSH_MS = 700;
 
 // ---------------------------------------------------------------- registry
 interface LiveRun {
@@ -247,31 +245,6 @@ Then call submit_storyboard ONCE with the whole storyboard, and add one or two s
 ${videoCraft()}`;
 }
 
-/**
- * Storyboard frames the user marked on a request: per mark a line (beat, what it shows, the region) and the frame with
- * the region outlined, plus a crop of the region. Every phase (plan, draft, build) gets them.
- */
-async function beatMarkParts(rows: MessageRow[], marks: BeatMark[] | undefined): Promise<LlmPart[]> {
-  if (!marks?.length) return [];
-  const parts: LlmPart[] = [
-    { type: 'text', text: `The user marked ${marks.length === 1 ? 'a storyboard frame' : `${marks.length} storyboard frames`} with this request. An outlined region shows WHAT they point at; the request says what to change there.` },
-  ];
-  for (const [i, m] of marks.entries()) {
-    const sb = rows.find((r) => r.id === m.storyboard)?.storyboard;
-    const beat = sb?.scenes.flatMap((sc) => sc.beats)[m.beat - 1];
-    const url = sb?.frames?.[m.beat - 1];
-    const r = m.region;
-    const where = r ? `the region at ${Math.round(r.x * 100)}%, ${Math.round(r.y * 100)}% of the frame, ${Math.round(r.w * 100)}% wide and ${Math.round(r.h * 100)}% tall` : 'the whole frame';
-    parts.push({ type: 'text', text: `Mark ${i + 1}: beat ${m.beat}${beat ? ` (picture: ${beat.picture}${beat.say ? `; says "${beat.say}"` : ''})` : ''}, ${where}.` });
-    const key = url ? keyOfPublicUrl(url) : null;
-    const png = key ? await getObjectOrNull(key) : null;
-    if (!png) continue;
-    parts.push({ type: 'image', mediaType: 'image/png', data: (await outlineImage(png, r)).toString('base64') });
-    if (r) parts.push({ type: 'text', text: `Crop of mark ${i + 1}:` }, { type: 'image', mediaType: 'image/png', data: (await cropRegion(png, r)).toString('base64') });
-  }
-  return parts;
-}
-
 /** The planner's first user turn: the request, its settings, the uploads, and the storyboard it revises (if any). */
 async function planTurn(projectId: string, text: string, ws: Workspace, o: RequestOptions, marks: LlmPart[]): Promise<LlmMessage> {
   const uploads = ws.list().filter((f) => f.path.startsWith('assets/'));
@@ -290,20 +263,6 @@ async function planTurn(projectId: string, text: string, ws: Workspace, o: Reque
   return { role: 'user', content: [{ type: 'text', text: lines.join('\n') }, ...marks] };
 }
 
-/** The user's toggles win over what the planner wrote. */
-function applyOptions(sb: Storyboard, o: RequestOptions): Storyboard {
-  return {
-    ...sb,
-    narration: o.narration,
-    music: o.sound ? sb.music : null,
-    sfx: o.sound ? sb.sfx : false,
-    scenes: sb.scenes.map((sc) => ({
-      ...sc,
-      beats: sc.beats.map((b) => ({ ...b, say: o.narration ? b.say : undefined, sfx: o.sound ? b.sfx : undefined })),
-    })),
-  };
-}
-
 /** Generator mode: a new video, or a base version made by a generator (gen.py). Hand-made decks keep the slide tools. */
 function isGenVideo(ws: Workspace): boolean {
   return !ws.baseVersion || ws.has('gen.py');
@@ -314,80 +273,6 @@ async function systemPrompt(): Promise<string> {
     guideCache = { at: Date.now(), text: await s2v.guide() };
   }
   return PREAMBLE.replace(CRAFT_MARK, videoCraft()) + houseStyle() + guideCache.text;
-}
-
-// ----------------------------------------------------------------- history
-function trunc(s: string, n: number) {
-  return s.length > n ? `${s.slice(0, n)}…` : s;
-}
-
-function historyMessages(rows: MessageRow[], currentUserId: number, currentAssistantId: number): LlmMessage[] {
-  const out: LlmMessage[] = [];
-  const push = (role: 'user' | 'assistant', text: string) => {
-    if (!text.trim()) return;
-    const last = out[out.length - 1];
-    if (last && last.role === role) last.content.push({ type: 'text', text: `\n${text}` });
-    else out.push({ role, content: [{ type: 'text', text }] });
-  };
-  // a steer message was added to a run after that run started: it reads before the run's answer
-  const key = (r: MessageRow) => (r.role === 'user' && r.pickedBy != null ? r.pickedBy - 0.5 + r.id / 1e9 : r.id);
-  const rel = rows
-    .filter((r) => r.id !== currentUserId && r.id !== currentAssistantId && r.pickedBy !== currentAssistantId && !(r.role === 'user' && (r.target === 'mcp' || r.status === 'queued' || r.status === 'steer')) && r.status !== 'running')
-    .sort((a, b) => key(a) - key(b));
-  for (const r of rel.slice(-MAX_HISTORY_MESSAGES)) {
-    if (r.role === 'user') {
-      const ann = r.annotations?.length ? ` [with ${r.annotations.length} annotation(s)]` : '';
-      push('user', trunc(r.text, MAX_HISTORY_CHARS) + ann);
-    } else {
-      const rendered = r.versionNumbers?.length ? ` (rendered ${r.versionNumbers.map((n) => `v${n}`).join(', ')})` : '';
-      const failed = r.status === 'failed' ? ` (this run failed: ${r.error ?? 'error'})` : r.status === 'cancelled' ? ' (this run was cancelled)' : '';
-      push('assistant', trunc(r.text || '(no message)', MAX_HISTORY_CHARS) + rendered + failed);
-    }
-  }
-  while (out.length && out[0].role !== 'user') out.shift();
-  return out;
-}
-
-async function annotationParts(projectId: string, ann: StoredAnnotation[]): Promise<LlmPart[]> {
-  const parts: LlmPart[] = [];
-  const descriptions = await describeAnnotations(projectId, ann);
-  for (let i = 0; i < ann.length; i++) {
-    const a = ann[i];
-    const span = a.toFrame != null;
-    parts.push({
-      type: 'text',
-      text: `Annotation ${i + 1}: ${descriptions[i]} — ${span ? `a contact sheet of the span in the next image${a.region ? ' (region outlined on every tile)' : ''}` : a.region ? 'the outlined area in the next image' : 'the whole frame (next image)'}.${span ? `\n${(await spanLegend(projectId, a)) ?? ''}` : ''}`,
-    });
-    const imgs = await annotationImages(a);
-    if (imgs.outlined) parts.push({ type: 'image', mediaType: 'image/png', data: imgs.outlined.toString('base64') });
-    if (imgs.crop) {
-      parts.push({ type: 'text', text: `Crop of the marked region${span ? ' (start frame of the span)' : ''} of annotation ${i + 1}:` });
-      parts.push({ type: 'image', mediaType: 'image/png', data: imgs.crop.toString('base64') });
-    }
-  }
-  if (ann.length) {
-    parts.push({ type: 'text', text: 'The regions mark WHAT the user is pointing at. Find the matching element(s) in the deck source for those slides, then do what the request says.' });
-  }
-  return parts;
-}
-
-/** The user turn that adds steer messages to a running job. */
-async function pickupParts(projectId: string, rows: MessageRow[]): Promise<LlmPart[]> {
-  const parts: LlmPart[] = [
-    { type: 'text', text: `The user added ${rows.length === 1 ? 'this' : 'these'} while you were working. Treat ${rows.length === 1 ? 'it' : 'them'} as ${rows.length === 1 ? 'an update' : 'updates'} to the current task, not a separate job: do ${rows.length === 1 ? 'it' : 'them'} too, keep everything already done, and finish with one render that includes all changes.` },
-  ];
-  for (let i = 0; i < rows.length; i++) {
-    parts.push({ type: 'text', text: `Update ${i + 1}:\n${rows[i].text}` });
-    parts.push(...(await annotationParts(projectId, rows[i].annotations ?? [])));
-  }
-  return parts;
-}
-
-/** Add parts to the conversation as a user turn (into the last turn when that is a user turn: tool results come first). */
-function addUser(conversation: LlmMessage[], parts: LlmPart[]) {
-  const last = conversation[conversation.length - 1];
-  if (last && last.role === 'user') last.content.push(...parts);
-  else conversation.push({ role: 'user', content: parts });
 }
 
 async function currentTurn(opts: {
@@ -428,44 +313,6 @@ async function currentTurn(opts: {
   }
   parts.push(...(await annotationParts(opts.projectId, opts.annotations ?? [])));
   return { role: 'user', content: parts };
-}
-
-// ------------------------------------------------------------------ events
-class EventLog {
-  events: StoredEvent[] = [];
-  versions: number[] = [];
-  private timer: NodeJS.Timeout | null = null;
-  private dirty = false;
-  private chain: Promise<void> = Promise.resolve();
-  constructor(private messageId: number) {}
-
-  appendText(delta: string) {
-    const last = this.events[this.events.length - 1];
-    if (last && last.t === 'text') last.text += delta;
-    else this.events.push({ t: 'text', text: delta });
-    this.schedule();
-  }
-  push(e: StoredEvent) {
-    this.events.push(e);
-    this.schedule();
-  }
-  private schedule() {
-    this.dirty = true;
-    if (!this.timer) this.timer = setTimeout(() => void this.flush(), FLUSH_MS);
-  }
-  usage: StoredUsage | null = null;
-  flush(extra?: Partial<{ text: string; status: MessageRow['status']; error: string | null }>): Promise<void> {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
-    this.dirty = false;
-    const snapshot = structuredClone(this.events);
-    const versions = [...this.versions];
-    const usage = this.usage ? structuredClone(this.usage) : undefined;
-    this.chain = this.chain
-      .then(() => updateMessage(this.messageId, { events: snapshot, versionNumbers: versions, ...(usage ? { usage } : {}), ...extra }))
-      .catch((e) => console.error('[studio] could not save events', e));
-    return this.chain;
-  }
 }
 
 // ------------------------------------------------------------------- run
@@ -566,12 +413,29 @@ export async function startNext(projectId: string, onlyId?: number): Promise<Mes
   }
 }
 
+/**
+ * Routes a run: new videos, storyboards, approvals and changes to a video whose gen.py uses the kv runtime go to the
+ * harness (harness/index.ts); hand-made decks and free generators keep the loop below.
+ */
 async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: number, controller: AbortController): Promise<'done' | 'failed'> {
+  let ws: Workspace;
+  try {
+    ws = await Workspace.create(input.projectId, input.baseVersion);
+  } catch (e) {
+    console.error('[studio] run failed:', e);
+    await updateMessage(messageId, { status: 'failed', error: trunc(humanError(e instanceof Error ? e.message : String(e)), 1000) });
+    return 'failed';
+  }
+  if (await usesHarness(ws, input)) return runHarness({ provider, input, messageId, controller, ws });
+  return runLegacy(provider, input, messageId, controller, ws);
+}
+
+/** The old loop: hand-made decks (file and slide tools) and free generators (generate). */
+async function runLegacy(provider: LlmProvider, input: StartRunInput, messageId: number, controller: AbortController, ws: Workspace): Promise<'done' | 'failed'> {
   const log = new EventLog(messageId);
   const signal = controller.signal;
   let finalText = '';
   try {
-    const ws = await Workspace.create(input.projectId, input.baseVersion);
     // messages that belong to this run from the start (retry of a run that had taken steer messages)
     let extra: MessageRow[] = [];
     if (input.extraMessageIds?.length) {
@@ -901,8 +765,6 @@ async function runAgent(provider: LlmProvider, input: StartRunInput, messageId: 
   }
 }
 
-class AgentFailure extends Error {}
-
 const DRAFT_HELP =
   'DRAFT of the storyboard: write gen.py (first call: `code` = the whole program; later: `edits`), the FINAL video program with its sound. The platform builds it, renders a quick preview with the sound left out (the preview only; no version is stored) and shows the user one frame per storyboard beat, taken at the times in beats.json (or the middle of each slide when there is none). Returns the build result and a contact sheet of the preview. A build or lint error comes back as an error: fix every cause with edits.';
 
@@ -933,42 +795,6 @@ async function submitStoryboard(messageId: number, input: unknown, o: RequestOpt
   await updateMessage(messageId, { kind: 'storyboard', storyboard: sb });
   const beats = sb.scenes.reduce((n, s) => n + s.beats.length, 0);
   return { parts: [{ type: 'text', text: 'Storyboard saved; the user will review it.' }], isError: false, detail: `${sb.scenes.length} scenes, ${beats} beats, ~${Math.round(sb.seconds)} s`, storyboard: sb };
-}
-
-const seenImages = (n: number) =>
-  `[${n === 1 ? 'image' : `${n} images`} removed from the history: you already looked at ${n === 1 ? 'it' : 'them'}. Call contact_sheet or get_frames again if you need to see ${n === 1 ? 'it' : 'them'}.]`;
-
-/**
- * Images returned by tools are sent once, with the result that returned them; before the next results go in, every
- * earlier tool image is replaced by a note. Images re-sent on every later call were most of a run's input tokens.
- * The request's own images (the current video's sheet, annotations) are not tool results and stay.
- * Done just before new results are added, so each call's cached prefix stays the same up to the latest results.
- */
-function dropSeenImages(conversation: LlmMessage[]): void {
-  for (const m of conversation) {
-    if (m.role !== 'user') continue;
-    for (const p of m.content) {
-      if (p.type !== 'tool_result' || !p.content.some((c) => c.type === 'image')) continue;
-      const n = p.content.filter((c) => c.type === 'image').length;
-      p.content = [...p.content.filter((c) => c.type !== 'image'), { type: 'text', text: seenImages(n) }];
-    }
-  }
-}
-
-/** Provider SDKs often put a JSON blob in the message; show just its message. */
-function humanError(raw: string, depth = 0): string {
-  const i = raw.indexOf('{');
-  if (i >= 0) {
-    try {
-      const j = JSON.parse(raw.slice(i)) as { error?: { message?: string; status?: string; code?: number } | string };
-      const e = j.error;
-      if (typeof e === 'string') return e;
-      if (e?.message) return depth < 3 && e.message.includes('{') ? humanError(e.message, depth + 1) : `${e.message.trim()}${e.status ? ` (${e.status})` : ''}`;
-    } catch {
-      /* not json */
-    }
-  }
-  return raw;
 }
 
 /** Test hook: run the loop with a given provider (no registry, no new assistant row). */

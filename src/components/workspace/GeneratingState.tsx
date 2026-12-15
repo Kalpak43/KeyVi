@@ -16,7 +16,7 @@ export function GeneratingState() {
   const failed = last?.role === 'assistant' && last.status === 'failed';
   // a finished planner run: the storyboard waits for the user's approval in the conversation
   const planning = last?.role === 'assistant' && last.status === 'running' && !last.storyboard && state.messages.some((m) => m.role === 'user' && m.options?.plan) && !state.messages.some((m) => m.kind === 'approve');
-  const drawing = last?.role === 'assistant' && last.status === 'running' && !!last.storyboard;
+  const drawing = last?.role === 'assistant' && last.status === 'running' && last.kind === 'storyboard';
   const review = last?.role === 'assistant' && last.kind === 'storyboard' && last.status === 'done' && !last.approved;
   return (
     <div className="flex h-full flex-col items-center justify-center gap-5 p-8 text-center">
@@ -49,7 +49,7 @@ export function GeneratingState() {
         </div>
       ) : (
         <div className="max-w-md space-y-1">
-          <p className="font-medium">{drawing ? 'Drawing the storyboard frames…' : planning ? 'Planning your video…' : 'Making your video…'}</p>
+          <p className="font-medium">{drawing ? 'Saving the storyboard…' : planning ? 'Planning your video…' : 'Making your video…'}</p>
           <p className="line-clamp-2 min-h-5 text-sm text-muted-foreground">{activity ?? 'Starting'}</p>
         </div>
       )}
