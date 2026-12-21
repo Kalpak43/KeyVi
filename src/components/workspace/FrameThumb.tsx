@@ -1,3 +1,4 @@
+import { withBase } from '@/lib/base-path';
 import type { Annotation } from '@/lib/studio/types';
 import { cn } from '@/lib/utils';
 
@@ -15,7 +16,7 @@ export function FrameThumb({
   region: Annotation['region'];
   className?: string;
 }) {
-  const url = `/api/projects/${projectId}/versions/${version}/frame/${frame}?w=480`;
+  const url = withBase(`/api/projects/${projectId}/versions/${version}/frame/${frame}?w=480`);
   const style: React.CSSProperties = region
     ? {
         backgroundImage: `url(${url})`,

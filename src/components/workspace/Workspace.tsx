@@ -1,5 +1,6 @@
 'use client';
 
+import { BASE_PATH } from '@/lib/base-path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { FolderXIcon, Loader2Icon, MessageSquareIcon, MonitorPlayIcon } from 'lucide-react';
@@ -60,7 +61,7 @@ export function Workspace({
     if (version) q.set('v', String(version));
     if (tab !== 'preview') q.set('tab', tab);
     const s = q.toString();
-    window.history.replaceState(null, '', `/projects/${projectId}${s ? `?${s}` : ''}`);
+    window.history.replaceState(null, '', `${BASE_PATH}/projects/${projectId}${s ? `?${s}` : ''}`);
   }, [projectId, version, tab]);
 
   // a tab picked from the chat (a version card) brings the video pane forward on phones

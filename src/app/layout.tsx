@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { withBase } from '@/lib/base-path';
 import { Geist } from 'next/font/google';
 import './globals.css';
 import { cn } from '@/lib/utils';
@@ -12,8 +13,8 @@ export const metadata: Metadata = {
   description: 'Describe a video, edit it frame by frame, and keep every version.',
   icons: {
     icon: [
-      { url: '/icon-light.svg', type: 'image/svg+xml', media: '(prefers-color-scheme: light)' },
-      { url: '/icon-dark.svg', type: 'image/svg+xml', media: '(prefers-color-scheme: dark)' }
+      { url: withBase('/icon-light.svg'), type: 'image/svg+xml', media: '(prefers-color-scheme: light)' },
+      { url: withBase('/icon-dark.svg'), type: 'image/svg+xml', media: '(prefers-color-scheme: dark)' }
     ]
   }
 };
