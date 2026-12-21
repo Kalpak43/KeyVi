@@ -3,8 +3,8 @@ import { createMcpServer } from '@/mcp/server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-// renders can take minutes
-export const maxDuration = 900;
+// 300 s is the Vercel Hobby ceiling; in queue mode a render call waits at most RENDER_WAIT_SECONDS (40 s)
+export const maxDuration = 300;
 
 /** Stateless Streamable HTTP: a fresh server and transport per request. */
 async function handle(req: Request): Promise<Response> {
