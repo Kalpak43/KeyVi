@@ -1,5 +1,7 @@
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { db } from './db';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import pg from 'pg';
+import { pgConfig, migrationUrl } from './pg-config';
 
 /** Apply ./drizzle migrations. The database may still be starting, so retry for a minute. */
 export async function migrateOnStart(): Promise<void> {
@@ -7,7 +9,13 @@ export async function migrateOnStart(): Promise<void> {
   const folder = `${process.cwd()}/drizzle`;
   for (let attempt = 1; ; attempt++) {
     try {
-      await migrate(db(), { migrationsFolder: folder });
+      // DIRECT_URL (session pooler) when set: DDL can misbehave through a transaction-mode pooler
+      const pool = new pg.Pool({ ...pgConfig(migrationUrl()), max: 1 });
+      try {
+        await migrate(drizzle(pool), { migrationsFolder: folder });
+      } finally {
+        await pool.end().catch(() => {});
+      }
       console.log('[s2v] database migrations applied');
       return;
     } catch (e) {

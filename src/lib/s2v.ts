@@ -56,7 +56,7 @@ export type RenderOutcome =
     }
   | {
       ok: false;
-      stage: 'lint' | 'render' | 'verify' | 'transport';
+      stage: 'lint' | 'render' | 'verify' | 'transport' | 'gateway';
       message: string;
       errors?: number;
       warnings?: number;
@@ -70,10 +70,16 @@ export class S2vUnavailableError extends Error {}
 // without response headers (undici's default headersTimeout/bodyTimeout), so s2v calls go through an agent with none.
 const noTimeouts = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 
+/** S2V_TOKEN as a bearer header (the render gateway needs it; the bare s2v service ignores it). */
+function auth(): Record<string, string> {
+  return env.s2vToken ? { authorization: `Bearer ${env.s2vToken}` } : {};
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
   let res: Awaited<ReturnType<typeof undiciFetch>>;
   try {
-    res = await undiciFetch(`${env.s2vUrl}${path}`, { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher: noTimeouts });
+    const headers = { ...(init?.headers as Record<string, string> | undefined), ...auth() };
+    res = await undiciFetch(`${env.s2vUrl}${path}`, { ...(init as Parameters<typeof undiciFetch>[1]), headers, dispatcher: noTimeouts });
   } catch (e) {
     throw new S2vUnavailableError(
       `The s2v render service at ${env.s2vUrl} is not reachable (${e instanceof Error ? e.message : String(e)}).`,
@@ -106,7 +112,7 @@ function apiError(body: Record<string, unknown>, status: number): string {
 export async function guide(): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${env.s2vUrl}/guide`);
+    res = await fetch(`${env.s2vUrl}/guide`, { headers: auth() });
   } catch (e) {
     throw new S2vUnavailableError(
       `The s2v render service at ${env.s2vUrl} is not reachable (${e instanceof Error ? e.message : String(e)}).`,
@@ -127,6 +133,9 @@ export async function lintDeck(input: DeckInput): Promise<LintResult> {
   return body as unknown as LintResult;
 }
 
+/** The message of a render stopped by lint errors (also used for queued renders, so both paths store the same text). */
+export const lintFailureMessage = (errors: number) => `The deck has ${errors} error${errors === 1 ? '' : 's'}; nothing was rendered.`;
+
 export async function renderDeck(input: DeckInput, sheet?: SheetOptions): Promise<RenderOutcome> {
   let r;
   try {
@@ -146,7 +155,7 @@ export async function renderDeck(input: DeckInput, sheet?: SheetOptions): Promis
     return {
       ok: false,
       stage: 'lint',
-      message: `The deck has ${errors} error${errors === 1 ? '' : 's'}; nothing was rendered.`,
+      message: lintFailureMessage(errors),
       errors,
       warnings: body.warnings as number | undefined,
       diagnostics: (body.diagnostics as Diagnostic[] | undefined) ?? [],

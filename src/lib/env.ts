@@ -35,6 +35,45 @@ export const env = {
   get s2vUrl() {
     return trim(process.env.S2V_URL ?? 'http://localhost:8080');
   },
+  /** Bearer token sent on every call to S2V_URL (needed when it is the render gateway; the bare s2v service ignores it). */
+  get s2vToken() {
+    return process.env.S2V_TOKEN?.trim() || '';
+  },
+  /**
+   * 'direct' (default): render requests wait for the s2v service and store its output themselves (no gateway).
+   * 'queue': renders become jobs in Postgres (render_jobs), run by the render gateway (services/render-gateway),
+   * which uploads the output straight to the bucket. docs/HOSTING.md.
+   */
+  get renderMode(): 'direct' | 'queue' {
+    return process.env.RENDER_MODE?.trim().toLowerCase() === 'queue' ? 'queue' : 'direct';
+  },
+  /** The render gateway; defaults to S2V_URL (the gateway also proxies the plain s2v API). */
+  get renderGatewayUrl() {
+    return trim(process.env.RENDER_GATEWAY_URL?.trim() || this.s2vUrl);
+  },
+  get renderGatewayToken() {
+    return process.env.RENDER_GATEWAY_TOKEN?.trim() || this.s2vToken;
+  },
+  /** Base URL the gateway uses to report job events back to this app; defaults to PUBLIC_APP_URL. */
+  get renderCallbackUrl() {
+    return trim(process.env.RENDER_CALLBACK_URL?.trim() || this.publicAppUrl);
+  },
+  /** How long render / patch_render / get_render wait for a queued render before answering "still rendering". */
+  get renderWaitSeconds() {
+    const n = Number(process.env.RENDER_WAIT_SECONDS);
+    return Number.isFinite(n) && n >= 0 ? n : 40;
+  },
+  /** Protects /api/render-jobs/tick (Vercel Cron sends it as a bearer token). */
+  get cronSecret() {
+    return process.env.CRON_SECRET?.trim() || '';
+  },
+  /** The Python runner that executes generators (services/pyrunner); generated code never runs in this process. */
+  get generatorUrl() {
+    return trim(process.env.GENERATOR_URL?.trim() || 'http://localhost:8890');
+  },
+  get generatorToken() {
+    return process.env.GENERATOR_TOKEN?.trim() || '';
+  },
   /** Studio's agent provider: LLM_PROVIDER, else the first with a key (gemini, anthropic, openai). */
   get llmProvider() {
     return (process.env.LLM_PROVIDER?.trim().toLowerCase() || '') as '' | 'gemini' | 'anthropic' | 'openai' | 'fake';

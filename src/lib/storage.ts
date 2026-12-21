@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from './env';
 
 let client: S3Client | undefined;
@@ -17,6 +18,31 @@ function s3(): S3Client {
     credentials: { accessKeyId: env.s3AccessKey, secretAccessKey: env.s3SecretKey },
   });
   return client;
+}
+
+// presigned URLs are used by the render gateway: no default checksum (a signed CRC of an empty body would break the PUT)
+let signer: S3Client | undefined;
+
+function s3Signer(): S3Client {
+  signer ??= new S3Client({
+    endpoint: env.s3Endpoint,
+    region: env.s3Region,
+    forcePathStyle: true,
+    credentials: { accessKeyId: env.s3AccessKey, secretAccessKey: env.s3SecretKey },
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+  });
+  return signer;
+}
+
+/** A presigned GET of `key`, valid `expiresIn` seconds, on S3_ENDPOINT (so S3_ENDPOINT must be reachable by whoever uses it). */
+export function presignGet(key: string, expiresIn: number): Promise<string> {
+  return getSignedUrl(s3Signer(), new GetObjectCommand({ Bucket: env.bucket, Key: key }), { expiresIn });
+}
+
+/** A presigned PUT of `key`; the upload must send exactly this Content-Type. */
+export function presignPut(key: string, contentType: string, expiresIn: number): Promise<string> {
+  return getSignedUrl(s3Signer(), new PutObjectCommand({ Bucket: env.bucket, Key: key, ContentType: contentType }), { expiresIn });
 }
 
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {

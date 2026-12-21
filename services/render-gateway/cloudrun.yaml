@@ -1,0 +1,78 @@
+# Cloud Run service: the render gateway (ingress, port 8080) with the unchanged s2v service as a sidecar on
+# localhost:8081. Deploy with:  gcloud run services replace cloudrun.yaml --region <region>
+# Replace the two image paths and create the secret `keyvi-gateway-token` first (see README.md).
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: keyvi-render
+  annotations:
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        # Jobs keep working after POST /jobs has answered 202, so CPU must stay allocated without a request in flight.
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+        run.googleapis.com/execution-environment: gen2
+        # Start the gateway only after s2v passes its startup probe.
+        run.googleapis.com/container-dependencies: '{"gateway":["s2v"]}'
+    spec:
+      # Requests are light (job dispatch, polls, health, proxied lint/guide/frames); heavy work is bounded by
+      # MAX_CONCURRENT and by s2v's own one-at-a-time queue. Synchronous POST /render through the proxy also waits there.
+      containerConcurrency: 8
+      timeoutSeconds: 3600
+      containers:
+        - name: gateway
+          image: REGION-docker.pkg.dev/PROJECT/keyvi/render-gateway:latest
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: S2V_URL
+              value: http://localhost:8081
+            - name: MAX_CONCURRENT
+              value: "1"
+            - name: HEARTBEAT_SECONDS
+              value: "15"
+            - name: JOB_TTL_SECONDS
+              value: "3600"
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "8" # Cloud Run sends SIGKILL 10 s after SIGTERM
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=768
+            - name: GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: keyvi-gateway-token
+                  key: latest
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 2
+            failureThreshold: 15
+        - name: s2v
+          image: REGION-docker.pkg.dev/PROJECT/keyvi/s2v:latest
+          args: ["serve", "--port", "8081", "--host", "0.0.0.0"]
+          env:
+            - name: NODE_OPTIONS
+              value: --max-old-space-size=4096
+          resources:
+            limits:
+              cpu: "4"
+              memory: 7Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 36 # up to 3 minutes for Chrome and friends to come up

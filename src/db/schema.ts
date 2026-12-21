@@ -241,11 +241,54 @@ export const effects = pgTable(
 );
 export type Effect = typeof effects.$inferSelect;
 
+export type RenderJobState = 'queued' | 'dispatched' | 'running' | 'done' | 'failed';
+
+/**
+ * Queued renders (RENDER_MODE=queue, docs/HOSTING.md "Contract 2"): one job per version, run by the render gateway, which
+ * reads `input_key` and uploads the outputs to the bucket. The version stays 'rendering' until the job ends.
+ */
+export const renderJobs = pgTable(
+  'render_jobs',
+  {
+    /** j_ + random */
+    id: text('id').primaryKey(),
+    versionId: integer('version_id')
+      .notNull()
+      .unique('render_jobs_version')
+      .references(() => versions.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').notNull(),
+    state: text('state').$type<RenderJobState>().notNull().default('queued'),
+    /** failed hand-overs: dispatch errors and jobs the gateway lost; 3 fail the job */
+    attempts: integer('attempts').notNull().default(0),
+    /** bucket key of the DeckInput JSON (jobs/<id>/input.json), deleted when the job ends */
+    inputKey: text('input_key').notNull(),
+    /** sha256 hex of the callback token of the latest dispatch */
+    callbackTokenHash: text('callback_token_hash'),
+    /** edit requests to mark done when the render succeeds */
+    resolves: jsonb('resolves').$type<number[]>(),
+    /** text shown before the result (generator and sound reports) */
+    report: text('report'),
+    /** contact sheet options passed to s2v */
+    sheet: jsonb('sheet').$type<{ count?: number; columns?: number; width?: number }>(),
+    error: text('error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [index('render_jobs_state_idx').on(t.state, t.createdAt)],
+);
+export type RenderJob = typeof renderJobs.$inferSelect;
+
 export const projectsRelations = relations(projects, ({ many }) => ({ versions: many(versions), uploads: many(uploads), messages: many(messages) }));
 export const versionsRelations = relations(versions, ({ one, many }) => ({
   project: one(projects, { fields: [versions.projectId], references: [projects.id] }),
   files: many(files),
   artifacts: many(artifacts),
+  job: one(renderJobs),
+}));
+export const renderJobsRelations = relations(renderJobs, ({ one }) => ({
+  version: one(versions, { fields: [renderJobs.versionId], references: [versions.id] }),
 }));
 export const filesRelations = relations(files, ({ one }) => ({
   version: one(versions, { fields: [files.versionId], references: [versions.id] }),

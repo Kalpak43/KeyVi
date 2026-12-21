@@ -24,9 +24,9 @@ import { summariseDiagnostics } from '@/lib/diagnostics';
 import { CRAFT_MARK, videoCraft } from '@/lib/video-craft';
 import { effectsCatalogue, generatorGuide } from '@/lib/generator-guide';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
-import { renderAndStore, type RenderReport } from '@/lib/render';
+import { awaitRender, renderOrPending, type PendingRender, type RenderReport } from '@/lib/render';
 import { annotationImages, describeAnnotations, spanLegend } from '@/lib/studio/annotations';
-import { pendingMcpRequests, resolveRequests } from '@/lib/studio/messages';
+import { pendingMcpRequests } from '@/lib/studio/messages';
 import { buildContactSheet, SheetError, sheetLegend } from '@/lib/studio/sheet';
 import { loadPlan } from '@/lib/studio/timeline';
 import { listUploads } from '@/lib/studio/uploads';
@@ -41,7 +41,7 @@ Workflow for a chat:
 2. Call create_project ONCE at the start of the chat (this server cannot see your chat) and remember the project_id; pass it in every later call.
 3. Write the deck: one HTML file plus any sub-decks, stylesheets and small assets (SVG logos, images). Do NOT send font files: name Google Fonts in the \`fonts\` input of lint_deck/render and link fonts/fonts.css. Use lint_deck while drafting, then render.
 4. Every render sends the WHOLE deck again (all files except the Google Fonts, which the server adds) and becomes a new version; nothing is overwritten.
-5. render returns links (video, contact sheet, plan, project page) and the contact sheet image. Look at the sheet, show the user the links, and iterate. Use get_frames to inspect single frames.
+5. render returns links (video, contact sheet, plan, project page) and the contact sheet image. Look at the sheet, show the user the links, and iterate. Use get_frames to inspect single frames. A long render may come back as "still rendering": then call get_render with the project_id and version until it is done.
 6. In a new chat about an existing video, call list_projects and get_project to pick up the latest sources.
 7. For a small fix to an existing version, use patch_render (edits to a few files) instead of resending the whole deck.
 8. The user's own assets (uploaded in the web editor) are in the project's uploads: get_project lists them, and render, lint_deck and patch_render add them automatically at their assets/... paths.
@@ -193,8 +193,16 @@ const resolvesSchema = z
   .optional()
   .describe('Ids of edit requests (from list_edit_requests) that this render fulfils. They are marked done with the new version number once the render succeeds.');
 
-/** The text/image result of a render, shared by render and patch_render. */
-async function renderResultContent(projectId: string, r: RenderReport, resolves?: number[], prefix = ''): Promise<CallToolResult> {
+/** The answer while a queued render is still running (render, patch_render, get_render). */
+function pendingContent(projectId: string, p: PendingRender, prefix = ''): CallToolResult {
+  const n = p.pending.number;
+  return text(
+    `${prefix}Version ${n} is still rendering (queued renders take from seconds to several minutes).\n\nproject_id: ${projectId}\nversion: ${n}\nproject page: ${projectUrl(projectId)}\nthis version: ${versionUrl(projectId, n)}\n\nCall get_render with project_id "${projectId}" and version ${n} to get the result (links, verify line, contact sheet). Do not render again meanwhile.`,
+  );
+}
+
+/** The text/image result of a render, shared by render, patch_render and get_render. */
+async function renderResultContent(projectId: string, r: RenderReport, prefix = ''): Promise<CallToolResult> {
   const v = r.version;
   const head = `project_id: ${projectId}\nversion: ${v.number}\nproject page: ${projectUrl(projectId)}\nthis version: ${versionUrl(projectId, v.number)}`;
   if (!r.outcome.ok) {
@@ -204,15 +212,15 @@ async function renderResultContent(projectId: string, r: RenderReport, resolves?
       content: [
         {
           type: 'text',
-          text: `${prefix}Render FAILED at stage "${o.stage}" (stored as version ${v.number}, status failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${formatDiagnostics(o.diagnostics)}\n\nFix the problem and call render again (it becomes version ${v.number + 1}).${resolves?.length ? ' The edit requests you listed stay pending.' : ''}`,
+          text: `${prefix}Render FAILED at stage "${o.stage}" (stored as version ${v.number}, status failed).\n${o.message}\n\n${head}\n\nDiagnostics:\n${formatDiagnostics(o.diagnostics)}\n\nFix the problem and call render again (it becomes version ${v.number + 1}).${r.requested?.length ? ' The edit requests you listed stay pending.' : ''}`,
         },
       ],
     };
   }
   const o = r.outcome;
   const warnings = o.diagnostics.filter((d) => d.level === 'warning');
-  const resolved = resolves?.length ? await resolveRequests(projectId, resolves, v.number) : [];
-  const ignored = (resolves ?? []).filter((id) => !resolved.includes(id));
+  const resolved = r.resolved ?? [];
+  const ignored = (r.requested ?? []).filter((id) => !resolved.includes(id));
   const content: Content = [
     {
       type: 'text',
@@ -577,7 +585,7 @@ export function createMcpServer(): McpServer {
     {
       title: 'Render a deck',
       description:
-        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. The user\'s uploads (see get_project) are added automatically at their assets/... paths. Always render through this tool, never with local commands. Takes from seconds to several minutes. With `generator`, the server runs that generator file first and renders its output (see the platform note). Returns the version number, the verify line, warnings grouped by code, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
+        'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. The user\'s uploads (see get_project) are added automatically at their assets/... paths. Always render through this tool, never with local commands. Takes from seconds to several minutes; a render that takes longer than this call waits comes back as "still rendering" with its version number: then call get_render. With `generator`, the server runs that generator file first and renders its output (see the platform note). Returns the version number, the verify line, warnings grouped by code, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
       inputSchema: {
         project_id: z.string().describe('Id from create_project; the same for the whole chat.'),
         entry: z.string().describe('Path of the main deck among files, e.g. "deck.html".'),
@@ -602,8 +610,9 @@ export function createMcpServer(): McpServer {
       const files = sound.files;
       const bad = checkDeck(entry, files);
       if (bad) return fail(bad);
-      const r = await renderAndStore({ projectId: project_id, entry, files, note, options });
-      return renderResultContent(project_id, r, resolves_requests, gen.report + sound.report);
+      const prefix = gen.report + sound.report;
+      const r = await renderOrPending({ projectId: project_id, entry, files, note, options, resolves: resolves_requests, report: prefix });
+      return 'pending' in r ? pendingContent(project_id, r, prefix) : renderResultContent(project_id, r, prefix);
     },
   );
 
@@ -630,7 +639,7 @@ export function createMcpServer(): McpServer {
     {
       title: 'Patch a version and render',
       description:
-        'Make a small change without resending the deck: take a stored version (default: the latest that has files), apply `changes` (per file: `edits` = exact string replacements, or `content` = new full content, or `delete`), and render the result as a NEW version. The user\'s uploads are added automatically at their assets/... paths, and fonts work as in render (name every Google Font the deck uses in `fonts`; fonts/ files of the base version are kept). If an edit does not match exactly (or matches several times) you get an error naming the file and nothing is rendered. Pass `resolves_requests` with the ids from list_edit_requests that this render fulfils. Returns the same links, verify line and contact sheet as render.',
+        'Make a small change without resending the deck: take a stored version (default: the latest that has files), apply `changes` (per file: `edits` = exact string replacements, or `content` = new full content, or `delete`), and render the result as a NEW version. The user\'s uploads are added automatically at their assets/... paths, and fonts work as in render (name every Google Font the deck uses in `fonts`; fonts/ files of the base version are kept). If an edit does not match exactly (or matches several times) you get an error naming the file and nothing is rendered. Pass `resolves_requests` with the ids from list_edit_requests that this render fulfils. Returns the same links, verify line and contact sheet as render (or "still rendering": then call get_render).',
       inputSchema: {
         project_id: z.string().describe('Id of the project.'),
         base_version: z.number().int().positive().optional().describe('Version whose files to start from. Default: the latest version that has files.'),
@@ -713,13 +722,40 @@ export function createMcpServer(): McpServer {
       files = sound.files;
       const bad = checkDeck(ws.entry, files);
       if (bad) return fail(bad);
-      const r = await renderAndStore({
+      const prefix = genReport + sound.report;
+      const r = await renderOrPending({
         projectId: project_id,
         entry: ws.entry,
         files,
         note: note ?? `patch of v${ws.baseVersion}`,
+        resolves: resolves_requests,
+        report: prefix,
       });
-      return renderResultContent(project_id, r, resolves_requests, genReport + sound.report);
+      return 'pending' in r ? pendingContent(project_id, r, prefix) : renderResultContent(project_id, r, prefix);
+    },
+  );
+
+  // ----------------------------------------------------------- get_render
+  server.registerTool(
+    'get_render',
+    {
+      title: 'Get the result of a render',
+      description:
+        'The result of a render that came back as "still rendering" (render and patch_render answer that when a render takes longer than they wait). Waits a while for it, then returns the same answer as render: verify line, warnings, links and the contact sheet image, or the diagnostics if it failed. If it is still rendering, call get_render again. Also works for any stored version.',
+      inputSchema: {
+        project_id: z.string().describe('Id of the project.'),
+        version: z.number().int().positive().describe('The version number from the render / patch_render answer.'),
+      },
+      annotations: ann('Get the result of a render', { readOnlyHint: true, idempotentHint: true }),
+    },
+    async ({ project_id, version }) => {
+      const unknown = await unknownProject(project_id);
+      if (unknown) return unknown;
+      const v = await getVersion(project_id, version);
+      if (!v) return fail(`Project ${project_id} has no version ${version}.`);
+      const r = await awaitRender(v);
+      if ('pending' in r) return pendingContent(project_id, r);
+      return renderResultContent(project_id, r, r.report ?? '');
     },
   );
 

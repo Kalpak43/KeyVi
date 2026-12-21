@@ -43,6 +43,13 @@
       "when": 1796660303660,
       "tag": "0005_damp_bedlam",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797787466558,
+      "tag": "0006_render_jobs",
+      "breakpoints": true
     }
   ]
 }

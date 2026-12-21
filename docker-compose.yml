@@ -87,6 +87,42 @@ services:
       retries: 30
       start_period: 10s
 
+  # The render gateway (services/render-gateway, docs/HOSTING.md): proxies the s2v API and runs renders as async jobs
+  # that upload their output straight to the bucket. Remove it by pointing the web app's S2V_URL at s2v and setting
+  # RENDER_MODE=direct.
+  render-gateway:
+    build:
+      context: ./services/render-gateway
+    init: true
+    depends_on:
+      s2v:
+        condition: service_healthy
+    environment:
+      S2V_URL: http://s2v:8080
+      GATEWAY_TOKEN: ${RENDER_GATEWAY_TOKEN:-dev-gateway-token}
+    ports:
+      - "127.0.0.1:${RENDER_GATEWAY_PORT:-8070}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Runs the models' Python generators (services/pyrunner) in its own container with no credentials.
+  pyrunner:
+    build:
+      context: ./services/pyrunner
+    init: true
+    environment:
+      PYRUNNER_TOKEN: ${GENERATOR_TOKEN:-dev-generator-token}
+    ports:
+      - "127.0.0.1:${GENERATOR_PORT:-8890}:8890"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8890/health').status==200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   # Local narration voice (Kokoro-82M on CPU, tts/). Optional: start with `docker compose --profile tts up -d tts`.
   tts:
     image: s2v-tts:latest
@@ -112,7 +148,9 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
-      s2v:
+      render-gateway:
+        condition: service_healthy
+      pyrunner:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-s2v}:${POSTGRES_PASSWORD:-s2v}@postgres:5432/${POSTGRES_DB:-s2v}
@@ -123,7 +161,14 @@ services:
       S3_BUCKET: ${S3_BUCKET:-s2v}
       PUBLIC_BUCKET_URL: ${PUBLIC_BUCKET_URL:-http://localhost:9000/s2v}
       S2V_BUCKET_URL: http://minio:9000/${S3_BUCKET:-s2v}
-      S2V_URL: http://s2v:8080
+      # through the gateway: lint/frames are proxied, renders are queued jobs (RENDER_MODE)
+      S2V_URL: http://render-gateway:8080
+      S2V_TOKEN: ${RENDER_GATEWAY_TOKEN:-dev-gateway-token}
+      RENDER_MODE: ${RENDER_MODE:-queue}
+      RENDER_CALLBACK_URL: http://web:3000
+      CRON_SECRET: ${CRON_SECRET:-}
+      GENERATOR_URL: http://pyrunner:8890
+      GENERATOR_TOKEN: ${GENERATOR_TOKEN:-dev-generator-token}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       # Studio agent (all optional; empty keys = requests go to a Claude chat over MCP)
       LLM_PROVIDER: ${LLM_PROVIDER:-}

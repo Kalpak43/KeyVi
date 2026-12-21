@@ -2,25 +2,20 @@
 
 **Describe a video. Get a real MP4. Point at what to change.**
 
-<p align="center">
-  <a href="https://kalpak-project-bucket.s3.eu-north-1.amazonaws.com/keyvi.mp4">
-    <img src="docs/media/keyvi-launch.jpg" alt="KeyVi launch video: click to play" width="100%">
-  </a>
-  <br>
-  <sub>▶ <a href="https://kalpak-project-bucket.s3.eu-north-1.amazonaws.com/keyvi.mp4">Watch the KeyVi launch video</a> (59 s)</sub>
-</p>
+![KeyVi launch video: click to play](docs/media/keyvi-launch.jpg)  
+▶ [Watch the KeyVi launch video](https://kalpak-project-bucket.s3.eu-north-1.amazonaws.com/keyvi.mp4) (59 s)
 
 KeyVi turns a written prompt into a finished motion-graphics video: animated diagrams, kinetic type, product UI, narration, music and sound effects, rendered to MP4. An AI agent writes the video as code, a renderer turns that code into frames, and every render is kept as a version. To change something, you mark a frame, drag a region or select a span of time on the timeline and say what you want; the agent edits the code and renders the next version.
 
 You can use KeyVi in two ways:
 
 - **Studio**, the web app: a prompt box, then a workspace with the conversation on one side and a frame-accurate video editor on the other.
-- **MCP**: connect KeyVi to Claude (or any MCP client) and make videos from a chat.
+- **MCP**: connect KeyVi to Claude (or any MCP client) and make videos from a chat.2
 
 ## Examples
 
-| [![Dijkstra's algorithm explainer](docs/media/dijkstra.jpg)](https://kalpak-project-bucket.s3.eu-north-1.amazonaws.com/explainer.mp4) | [![Product launch promo](docs/media/quorvi.jpg)](https://kalpak-project-bucket.s3.eu-north-1.amazonaws.com/quorvi.mp4) |
-| :---: | :---: |
+| ![Dijkstra's algorithm explainer](docs/media/dijkstra.jpg)                       | ![Product launch promo](docs/media/quorvi.jpg)                  |
+| :------------------------------------------------------------------------------: | :-------------------------------------------------------------: |
 | **Explainer**: how Dijkstra's algorithm finds the shortest path (74 s, narrated) | **Promo**: a 30-second launch spot for a fictional SaaS product |
 
 ## Features
@@ -41,7 +36,7 @@ You can use KeyVi in two ways:
 flowchart LR
     U([Prompt, assets,<br/>annotations]) --> D[Director<br/><i>treatment / storyboard</i>]
     D -->|approve| B[Builder<br/><i>writes gen.py with kv</i>]
-    B --> G[Sandbox<br/><i>runs gen.py → HTML deck</i>]
+    B --> G[Python runner<br/><i>runs gen.py → HTML deck</i>]
     G --> R[s2v render<br/><i>deck → MP4 + audio</i>]
     R --> C{Checks<br/><i>kv CHECK, layout,<br/>motion scan</i>}
     C -->|problems| B
@@ -53,7 +48,7 @@ flowchart LR
 
 1. **Director.** Reads the request and writes a treatment: the kind of video, the canvas, the look, and the beats with their narration. With planning on, this is the storyboard you approve.
 2. **Builder.** Writes one Python program, `gen.py`, using **kv**, KeyVi's scene-graph runtime (`runtime/kv.py`). kv provides persistent objects, groups, layouts (trees, graphs, arrays, charts, code), verbs (`move`, `draw`, `travel`, `focus`, `count`, `type`, `camera`, …) and a look. Each beat compiles to one keyframe of an HTML deck.
-3. **Render.** The program runs in a sandbox (`python3 -I`, standard library only, CPU, memory and time limits). Its deck goes to **s2v**, the render service, which matches elements across keyframes, animates the transitions in headless Chrome, mixes the audio and encodes the MP4.
+3. **Render.** The program runs in the **Python runner**, a separate service with no credentials (`python3 -I`, standard library only, an audit hook, CPU, memory and time limits). Its deck goes to **s2v**, the render service, which matches elements across keyframes, animates the transitions in headless Chrome, mixes the audio and encodes the MP4. Hosted, the render runs as a queued job through the render gateway (see Architecture).
 4. **Checks.** kv reports beat timing, how full each frame is, text sizes and accidental splits of groups. s2v reports layout problems such as overlaps, off-canvas elements and small text. A motion scan decodes every transition and flags parts that jump or blink for a frame, with frame strips as evidence.
 5. **Critic.** A separate model call sees one frame per beat and the check results, not the builder's reasoning, and returns concrete fixes. The builder applies them and renders again, up to two review rounds.
 
@@ -69,29 +64,66 @@ flowchart LR
     end
     subgraph WEB[web · Next.js]
         UI[UI + HTTP API<br/><i>/api/projects/**</i>]
-        MCP[MCP server<br/><i>/api/mcp</i>]
         AG[Studio agent<br/><i>director · builder · critic</i>]
-        SB[gen.py sandbox<br/><i>kv runtime</i>]
-        AU[Audio<br/><i>narration · sfx · music</i>]
+        MCP[MCP server<br/><i>/api/mcp</i>]
+        PREP[Deck prep<br/><i>gen.py · fonts · uploads · audio</i>]
+        RQ[Render queue<br/><i>render_jobs · events · tick</i>]
     end
-    BR --> UI
+    BR --> UI --> AG
     MC --> MCP
-    UI --> AG
     AG --> LLM[[Model API<br/><i>Gemini · Anthropic · OpenAI</i>]]
-    AG --> SB
-    MCP --> SB
-    SB --> S2V[s2v render service<br/><i>lint · render · frames</i>]
-    AU --> TTS[[ElevenLabs or<br/>local Kokoro TTS]]
-    SB --> AU
-    WEB --> PG[(Postgres<br/><i>projects · versions · messages</i>)]
-    WEB --> S3[(MinIO / S3<br/><i>sources · videos · sheets · uploads</i>)]
+    AG --> PREP
+    MCP --> PREP
+    PREP --> PY[Python runner<br/><i>gen.py · effects</i>]
+    PREP --> EXT[[Google Fonts ·<br/>ElevenLabs or Kokoro TTS]]
+    PREP --> RQ
+    RQ --> GW[Render gateway<br/><i>jobs · proxies lint, frames</i>]
+    GW --> S2V[s2v render service<br/><i>lint · render · frames</i>]
+    WEB --> PG[(Postgres<br/><i>projects · versions · render_jobs</i>)]
+    WEB --> S3[(Bucket<br/><i>sources · videos · sheets · uploads</i>)]
+    GW --> S3
     S2V --> S3
 ```
+
+One render from Claude in queue mode (`RENDER_MODE=queue`), as the code runs it:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Claude
+    participant W as web app
+    participant P as Python runner
+    participant DB as Postgres
+    participant B as Bucket
+    participant G as Render gateway
+    participant S as s2v
+    C->>W: render (files, gen.py, fonts)
+    W->>P: run gen.py, then effects
+    P-->>W: generated files
+    Note over W: adds Google Fonts, uploads and audio<br/>(cached in the bucket)
+    W->>DB: new version, status rendering
+    W->>B: sources and the job input
+    W->>DB: render job, queued
+    W->>G: POST /jobs (presigned URLs, callback)
+    G-->>W: 202 accepted
+    G->>B: download input.json
+    G->>S: POST /render
+    S-->>G: MP4, contact sheet, plan
+    G->>B: upload outputs
+    G->>W: done event with the result
+    W->>DB: artifacts, version rendered
+    W-->>C: links + contact sheet
+    Note over C,W: render waits up to 40 s for this. If it is not done,<br/>it answers "still rendering" and Claude calls get_render.
+```
+
+While Claude waits, the web app polls Postgres and runs a tick every 15 s. The tick (also called by a cron job) asks the gateway about jobs with no event for 90 s and queues lost ones again. `lint_deck` and `get_frames` skip the queue: the gateway passes them straight to s2v. With `RENDER_MODE=direct` there is no gateway or queue, and the web app calls s2v and waits, as before. Design and contracts: [docs/HOSTING.md](docs/HOSTING.md).
 
 | Component | What it is |
 | --- | --- |
 | `web` | Next.js 16 (App Router, React 19, TypeScript, Tailwind) serving the UI, the HTTP API, the MCP endpoint and the Studio agent. The agent runs in the server process, one run per project. |
 | `s2v` | The render service (a separate repository), an HTTP API over the HTML-deck-to-MP4 renderer. Contract: [docs/SERVICE-API.md](docs/SERVICE-API.md). |
+| `render-gateway` | A detachable layer in front of s2v (`services/render-gateway`, no dependencies): proxies the s2v API and runs renders as background jobs that upload their output with presigned URLs. Holds no database or bucket keys. |
+| `pyrunner` | Runs the generators (`services/pyrunner`, Python standard library only) in its own container with no credentials. |
 | `postgres` | Projects, versions, files, artifacts, uploads and the conversation. Drizzle ORM; migrations run on server start. |
 | `minio` | S3-compatible storage with a public-read bucket, so links to videos and images are plain URLs. |
 | `tts` | Optional local narration voice (Kokoro-82M on CPU), started with the `tts` Compose profile. |
@@ -104,14 +136,17 @@ src/components/          UI: workspace (chat, composer, player, editor, timeline
 src/lib/studio/          the Studio agent
   harness/               director, builder, critic, motion scan and their prompts
   llm/                   provider adapters (gemini, anthropic, openai) behind one interface
-src/lib/render.ts        render and store a version (shared by Studio and MCP)
-src/lib/generator.ts     sandboxed gen.py runner
+src/lib/render.ts        render and store a version (shared by Studio and MCP), direct or queued
+src/lib/render-queue.ts  render jobs: enqueue, dispatch, events, reconcile, finalize
+src/lib/generator.ts     sends gen.py to the Python runner, checks its output
 src/lib/audio.ts         narration, sound effects and music
 src/mcp/server.ts        MCP tools
 src/db/                  schema; drizzle/ has the migrations
 runtime/                 kv.py (scene-graph runtime), REFERENCE.md, examples
 audio-library/           royalty-free sound effects and music beds
 tts/                     local voice service
+services/pyrunner/       Python runner for generators
+services/render-gateway/ render jobs in front of s2v
 ```
 
 The full Studio spec (data model, every HTTP route, the agent, the queue) is in [docs/STUDIO.md](docs/STUDIO.md).
@@ -128,7 +163,7 @@ npm ci
 npm run docker:up
 ```
 
-`docker:up` builds the Next.js app on the host and starts Postgres, MinIO, the s2v service and the web app.
+`docker:up` builds the Next.js app on the host and starts Postgres, MinIO, the s2v service, the render gateway, the Python runner and the web app (renders go through the queue).
 
 - App: http://localhost:3000
 - MCP endpoint: http://localhost:3000/api/mcp
@@ -137,7 +172,7 @@ npm run docker:up
 ### Local development
 
 ```bash
-docker compose up -d postgres minio minio-init s2v
+docker compose up -d postgres minio minio-init s2v pyrunner
 npm install
 npm run dev
 ```
@@ -159,6 +194,8 @@ Copy `.env.example` to `.env`. The main settings:
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Narration (and generated sound when `AUDIO_SOUNDS=elevenlabs`). |
 | `AUDIO_VOICE_PROVIDER=local`, `TTS_URL`, `TTS_VOICE` | Use the local Kokoro voice instead of ElevenLabs. |
 | `DATABASE_URL`, `S3_*`, `PUBLIC_BUCKET_URL`, `S2V_URL`, `S2V_BUCKET_URL`, `PUBLIC_APP_URL` | Service connections and public URLs. |
+| `GENERATOR_URL`, `GENERATOR_TOKEN` | The Python runner (generators never run in the web app). |
+| `RENDER_MODE`, `S2V_TOKEN`, `RENDER_CALLBACK_URL`, `RENDER_WAIT_SECONDS`, `CRON_SECRET` | `queue` sends renders through the render gateway (see [docs/HOSTING.md](docs/HOSTING.md)); `direct` calls s2v and waits. |
 | `FFMPEG` | ffmpeg binary for the motion scan (default: the one on `PATH`). |
 
 ## Connect an MCP client

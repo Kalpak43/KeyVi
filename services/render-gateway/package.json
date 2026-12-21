@@ -1,0 +1,12 @@
+{
+  "name": "keyvi-render-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Async job gateway in front of the s2v render service (docs/HOSTING.md, Contract 1)",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
