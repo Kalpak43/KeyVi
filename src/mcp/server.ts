@@ -21,7 +21,9 @@ import {
 import { AudioError, listVoices, prepareAudio } from '@/lib/audio';
 import { catalogueLine, decideEffect, EffectError, expandEffects, listEffects, proposeEffect, renderPreview } from '@/lib/effects';
 import { summariseDiagnostics } from '@/lib/diagnostics';
+import { env } from '@/lib/env';
 import { CRAFT_MARK, videoCraft } from '@/lib/video-craft';
+import { APP_MIME, PLAYER_URI, type PlayerData, playerHtml, playerResourceMeta, playerToolMeta } from './player';
 import { effectsCatalogue, generatorGuide } from '@/lib/generator-guide';
 import { GENERATOR_HELP, generatorReport, GeneratorError, runGenerator, withGenerated } from '@/lib/generator';
 import { awaitRender, renderOrPending, type PendingRender, type RenderReport } from '@/lib/render';
@@ -196,9 +198,15 @@ const resolvesSchema = z
 /** The answer while a queued render is still running (render, patch_render, get_render). */
 function pendingContent(projectId: string, p: PendingRender, prefix = ''): CallToolResult {
   const n = p.pending.number;
-  return text(
+  const player: PlayerData = { status: 'rendering', projectId, version: n, projectPage: projectUrl(projectId) };
+  return withPlayer(player, text(
     `${prefix}Version ${n} is still rendering (queued renders take from seconds to several minutes).\n\nproject_id: ${projectId}\nversion: ${n}\nproject page: ${projectUrl(projectId)}\nthis version: ${versionUrl(projectId, n)}\n\nCall get_render with project_id "${projectId}" and version ${n} to get the result (links, verify line, contact sheet). Do not render again meanwhile.`,
-  );
+  ));
+}
+
+/** Attach the data the inline player (an MCP App, see ./player) shows next to this result. */
+function withPlayer(data: PlayerData, r: CallToolResult): CallToolResult {
+  return { ...r, structuredContent: data };
 }
 
 /** The text/image result of a render, shared by render, patch_render and get_render. */
@@ -208,6 +216,7 @@ async function renderResultContent(projectId: string, r: RenderReport, prefix = 
   if (!r.outcome.ok) {
     const o = r.outcome;
     return {
+      structuredContent: { status: 'failed', projectId, version: v.number, projectPage: projectUrl(projectId), message: o.message } satisfies PlayerData,
       isError: true,
       content: [
         {
@@ -249,7 +258,22 @@ async function renderResultContent(projectId: string, r: RenderReport, prefix = 
     },
   ];
   if (r.sheetPng) content.push({ type: 'image', data: r.sheetPng.toString('base64'), mimeType: 'image/png' });
-  return { content };
+  // a success always stores the video; without its link there is nothing to play, so the player waits
+  const player: PlayerData = r.links.video
+    ? {
+        status: 'rendered',
+        projectId,
+        version: v.number,
+        video: r.links.video,
+        sheet: r.links.sheet ?? '',
+        projectPage: versionUrl(projectId, v.number),
+        width: o.width,
+        height: o.height,
+        fps: o.fps,
+        seconds: o.seconds,
+      }
+    : { status: 'rendering', projectId, version: v.number, projectPage: versionUrl(projectId, v.number) };
+  return withPlayer(player, { content });
 }
 
 const ann = (title: string, extra: Partial<{ readOnlyHint: boolean; idempotentHint: boolean; destructiveHint: boolean; openWorldHint: boolean }> = {}) => ({
@@ -276,6 +300,21 @@ export function createMcpServer(): McpServer {
 
   // ---------------------------------------------------------------- guide
   const loadGuide = async () => PLATFORM_NOTE.replace(CRAFT_MARK, videoCraft()) + (await s2v.guide());
+
+  // the inline player shown with render results in hosts that support MCP Apps
+  server.registerResource(
+    'player',
+    PLAYER_URI,
+    {
+      title: 'KeyVi player',
+      description: 'Plays a rendered video inline in the chat.',
+      mimeType: APP_MIME,
+      _meta: playerResourceMeta(env.publicBucketUrl),
+    },
+    async (uri) => ({
+      contents: [{ uri: uri.href, mimeType: APP_MIME, text: playerHtml(), _meta: playerResourceMeta(env.publicBucketUrl) }],
+    }),
+  );
 
   server.registerResource(
     'guide',
@@ -584,6 +623,7 @@ export function createMcpServer(): McpServer {
     'render',
     {
       title: 'Render a deck',
+      _meta: playerToolMeta,
       description:
         'Render the deck to an MP4 and store it as a NEW version of the project (nothing is overwritten). Send ALL files of the deck every time: entry HTML, sub-decks, stylesheets and small assets such as SVG logos. Do NOT send font files: name Google Fonts in `fonts` (e.g. [{"family":"Montserrat","weights":[200,800]}]); the server downloads and caches them and adds fonts/<Family>-<weight>.ttf plus fonts/fonts.css, which the deck links with <link rel="stylesheet" href="fonts/fonts.css"> ("../fonts/fonts.css" in subdecks/). A file you send at the same path wins. The user\'s uploads (see get_project) are added automatically at their assets/... paths. Always render through this tool, never with local commands. Takes from seconds to several minutes; a render that takes longer than this call waits comes back as "still rendering" with its version number: then call get_render. With `generator`, the server runs that generator file first and renders its output (see the platform note). Returns the version number, the verify line, warnings grouped by code, links to the video, contact sheet, plan and project page, plus the contact sheet as an image: look at it, then give the user the video and project links. If the deck has errors (or the render fails) the version is stored as failed and the diagnostics are returned; fix them and render again.',
       inputSchema: {
@@ -638,6 +678,7 @@ export function createMcpServer(): McpServer {
     'patch_render',
     {
       title: 'Patch a version and render',
+      _meta: playerToolMeta,
       description:
         'Make a small change without resending the deck: take a stored version (default: the latest that has files), apply `changes` (per file: `edits` = exact string replacements, or `content` = new full content, or `delete`), and render the result as a NEW version. The user\'s uploads are added automatically at their assets/... paths, and fonts work as in render (name every Google Font the deck uses in `fonts`; fonts/ files of the base version are kept). If an edit does not match exactly (or matches several times) you get an error naming the file and nothing is rendered. Pass `resolves_requests` with the ids from list_edit_requests that this render fulfils. Returns the same links, verify line and contact sheet as render (or "still rendering": then call get_render).',
       inputSchema: {
@@ -740,6 +781,7 @@ export function createMcpServer(): McpServer {
     'get_render',
     {
       title: 'Get the result of a render',
+      _meta: playerToolMeta,
       description:
         'The result of a render that came back as "still rendering" (render and patch_render answer that when a render takes longer than they wait). Waits a while for it, then returns the same answer as render: verify line, warnings, links and the contact sheet image, or the diagnostics if it failed. If it is still rendering, call get_render again. Also works for any stored version.',
       inputSchema: {
