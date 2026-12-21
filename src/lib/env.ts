@@ -74,6 +74,10 @@ export const env = {
   get generatorToken() {
     return process.env.GENERATOR_TOKEN?.trim() || '';
   },
+  /** The in-app studio agent is off unless STUDIO_AGENT=on (it is not ready to ship). MCP rendering does not need it. */
+  get studioAgent() {
+    return process.env.STUDIO_AGENT?.trim().toLowerCase() === 'on';
+  },
   /** Studio's agent provider: LLM_PROVIDER, else the first with a key (gemini, anthropic, openai). */
   get llmProvider() {
     return (process.env.LLM_PROVIDER?.trim().toLowerCase() || '') as '' | 'gemini' | 'anthropic' | 'openai' | 'fake';

@@ -217,3 +217,64 @@
   scrollbar-width: none;
   &::-webkit-scrollbar { display: none; }
 }
+
+/* Landing hero, one 10 s story: the prompt is typed, the video builds stage by stage, the MP4 is ready. */
+.kv-hero-type { width: 35ch; animation: kv-hero-type 10s steps(35, end) infinite both; }
+@keyframes kv-hero-type { 0% { width: 0; } 22%, 95% { width: 35ch; } 98%, 100% { width: 0; } }
+.kv-hero-caret { animation: kv-hero-caret 0.9s steps(1) infinite; }
+@keyframes kv-hero-caret { 50% { opacity: 0; } }
+.kv-hero-underline { transform-origin: left; animation: kv-hero-underline 10s ease-out infinite both; }
+@keyframes kv-hero-underline { 0%, 25% { transform: scaleX(0); } 30%, 95% { transform: scaleX(1); } 98%, 100% { transform: scaleX(0); } }
+.kv-hero-stage {
+  background: #23272f;
+  color: rgb(255 255 255 / 0.45);
+  animation-duration: 10s;
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+}
+.kv-hero-stage:nth-child(1) { --kv-c: #4f8cff; animation-name: kv-hero-s1; }
+.kv-hero-stage:nth-child(2) { --kv-c: #fcc724; animation-name: kv-hero-s2; }
+.kv-hero-stage:nth-child(3) { --kv-c: #22c55e; animation-name: kv-hero-s3; }
+.kv-hero-stage:nth-child(4) { --kv-c: #f0605a; animation-name: kv-hero-s4; }
+@keyframes kv-hero-s1 {
+  0%, 30% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+  34%, 93% { background: var(--kv-c); color: #fff; transform: translateY(0); }
+  98%, 100% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+}
+@keyframes kv-hero-s2 {
+  0%, 42% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+  46%, 93% { background: var(--kv-c); color: #fff; transform: translateY(0); }
+  98%, 100% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+}
+@keyframes kv-hero-s3 {
+  0%, 54% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+  58%, 93% { background: var(--kv-c); color: #fff; transform: translateY(0); }
+  98%, 100% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+}
+@keyframes kv-hero-s4 {
+  0%, 66% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+  70%, 93% { background: var(--kv-c); color: #fff; transform: translateY(0); }
+  98%, 100% { background: #23272f; color: rgb(255 255 255 / 0.45); transform: translateY(10%); }
+}
+.kv-hero-progress { animation: kv-hero-progress 10s linear infinite both; }
+@keyframes kv-hero-progress { 0%, 25% { width: 0; } 88%, 95% { width: 100%; } 98%, 100% { width: 0; } }
+.kv-hero-done { animation: kv-hero-done 10s ease-out infinite both; }
+@keyframes kv-hero-done {
+  0%, 85% { opacity: 0; transform: translateY(8px); }
+  89%, 95% { opacity: 1; transform: translateY(0); }
+  98%, 100% { opacity: 0; transform: translateY(8px); }
+}
+.kv-glow { background: radial-gradient(60% 55% at 60% 55%, color-mix(in oklch, var(--gold-500) 16%, transparent), transparent 70%); filter: blur(20px); }
+@media (prefers-reduced-motion: reduce) {
+  .kv-hero-type, .kv-hero-caret, .kv-hero-underline, .kv-hero-stage, .kv-hero-progress, .kv-hero-done, .kv-step-prompt { animation: none; }
+  .kv-hero-stage { background: var(--kv-c); color: #fff; }
+  .kv-hero-progress { width: 100%; }
+  .kv-step-prompt:not(:first-child) { opacity: 0; }
+}
+
+/* Step 3 of the connect strip: example prompts take turns in one fixed slot (12 s, 4 s each). */
+.kv-step-prompt { grid-area: 1 / 1; opacity: 0; animation: kv-step-prompt 12s infinite both; }
+.kv-step-prompt:nth-child(2) { animation-delay: 4s; }
+.kv-step-prompt:nth-child(3) { animation-delay: 8s; }
+@keyframes kv-step-prompt { 0% { opacity: 0; transform: translateY(6px); } 4%, 30% { opacity: 1; transform: none; } 34%, 100% { opacity: 0; transform: translateY(-6px); } }

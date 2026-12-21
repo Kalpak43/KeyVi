@@ -28,6 +28,7 @@ const TIER_MODELS: Partial<Record<ProviderId, Partial<Record<Tier, string>>>> = 
 };
 
 export function configuredProvider(): { id: ProviderId; model: string } | null {
+  if (!env.studioAgent) return null;
   const want = env.llmProvider as ProviderId | '';
   const id = want && REGISTRY[want] ? want : ORDER.find((p) => REGISTRY[p].key());
   if (!id || !REGISTRY[id].key()) return null;

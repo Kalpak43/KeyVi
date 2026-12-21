@@ -104,9 +104,8 @@ export function Composer() {
     <div {...drop.props} className={cn('shrink-0 border-t bg-card', drop.over && 'bg-primary/5')}>
       {!agent.available && (
         <p className="border-b px-3 py-2 text-xs leading-snug text-muted-foreground">
-          In-app generation needs a model API key on the server (<code>GEMINI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> or{' '}
-          <code>OPENAI_API_KEY</code>). Until then, requests are saved for a connected Claude chat, which picks them up with{' '}
-          <code>list_edit_requests</code>.
+          Requests you write here are saved for the Claude chat that made this video. Ask Claude there to pick up your edit
+          requests.
         </p>
       )}
       {!running && waiting > 0 && agent.available && (
